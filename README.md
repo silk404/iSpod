@@ -58,7 +58,7 @@ flowchart TB
 ## Features
 
 **Finding the right song**
-- Searches in batches (4 searches at a time) and checks every result for the **exact version**: same artist, all words of the title, and the same length as in the CSV (within 3 seconds). Live versions, remixes, instrumentals, karaoke, edits and so on are rejected unless the CSV title asks for them.
+- Searches in batches (8 searches at a time, up to 50 downloads) and checks every result for the **exact version**: same artist, all words of the title, and the same length as in the CSV (within 3 seconds). Live versions, remixes, instrumentals, karaoke, edits and so on are rejected unless the CSV title asks for them.
 - **Quality**: FLAC/ALAC or constant MP3 320 only. Among exact matches it picks the fastest user (free upload slot, short queue), preferring lossless when speed is equal.
 - **Most popular songs first** (Spotify popularity from the CSV), so the songs most likely to be shared are downloaded early and rare ones are tried last.
 - If a download fails, the user goes offline or the queue takes longer than 20 minutes, the next best result is tried.

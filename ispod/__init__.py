@@ -13,10 +13,10 @@ from pynicotine.slskmessages import UserStatus
 import ispod_common as c
 import ipodsync
 
-PARALLEL_SEARCHES = 4       # searches running at the same time (batch)
+PARALLEL_SEARCHES = 8       # searches running at the same time (batch)
 SEARCH_WAIT = 8             # seconds collecting results of one search
-SEARCH_GAP = 2              # minimum pause between starting two searches
-MAX_ACTIVE = 25             # songs downloading at the same time
+SEARCH_GAP = 1              # minimum pause between starting two searches
+MAX_ACTIVE = 50             # songs downloading at the same time
 QUEUE_PATIENCE = 20 * 60    # a remote queue longer than this: try the next user
 MAX_CANDIDATES = 10
 ACTIVE = {"Queued", "Getting status", "Transferring"}
