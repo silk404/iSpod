@@ -29,15 +29,21 @@ def download_batch(urls, log=print):
     if not exe or not urls:
         return {}
     os.makedirs(STAGING, exist_ok=True)
+    # relative output + cwd: spotDL rewrites absolute paths (it drops the dot of hidden folders)
     cmd = [exe, "download", *urls, "--format", "m4a", "--bitrate", "disable", "--threads", str(THREADS),
-           "--output", os.path.join(STAGING, "{track-id}.{output-ext}"), "--print-errors"]
+           "--output", "{track-id}.{output-ext}", "--print-errors"]
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg:
         cmd += ["--ffmpeg", ffmpeg]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=60 * 60)
+        subprocess.run(cmd, capture_output=True, text=True, timeout=60 * 60, cwd=STAGING)
     except (OSError, subprocess.SubprocessError) as err:
         log(f"spotDL failed: {err}")
+    return staged(urls)
+
+
+def staged(urls):
+    """{url: file} for the songs of these Spotify links that are already in the staging folder."""
     found = {}
     for url in urls:
         for ext in ("m4a", "opus", "mp3"):

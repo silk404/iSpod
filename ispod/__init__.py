@@ -485,6 +485,12 @@ class Plugin(BasePlugin):
                 or self.paused_for_space or self.paused_for_limit or not youtube.spotdl_path()):
             return
         tracks = self.lib["tracks"]
+        # songs spotDL already downloaded (an earlier batch, or before a restart)
+        waiting = {t["uri"]: k for k, t in tracks.items() if t.get("uri") and t["status"] in ("pending", "notfound")}
+        for url, path in youtube.staged(list(waiting)).items():
+            key = waiting[url]
+            tracks[key].update(status="queued", source="youtube", yt_tried=True)
+            self.import_file(key, path)
         lost = [k for k, t in tracks.items() if t["status"] == "notfound" and t.get("uri") and not t.get("yt_tried")]
         rare = sorted((t.get("popularity", 0), k) for k, t in tracks.items()
                       if t["status"] == "pending" and t.get("uri") and not t.get("yt_tried"))
