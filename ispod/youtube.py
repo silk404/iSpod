@@ -12,7 +12,8 @@ import ispod_common as c
 STAGING = os.path.join(c.CACHE_DIR, "spotdl")
 BATCH = 60
 THREADS = 8
-WORKERS = 3     # spotDL batches running at the same time
+WORKERS = 1     # spotDL batches at the same time (more makes YouTube ask 'are you a bot')
+BLOCKED_PAUSE = 30 * 60   # YouTube blocked a whole batch: wait this long
 
 
 def spotdl_path():

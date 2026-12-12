@@ -81,6 +81,7 @@ class Plugin(BasePlugin):
         self.converting = False
         self.playlists_dirty = True
         self.yt_running = 0
+        self.yt_paused_until = 0
 
     # ---- lifecycle -----------------------------------------------------------------
 
@@ -93,6 +94,8 @@ class Plugin(BasePlugin):
                 t["status"] = "pending"
             elif t["status"] == "youtube":
                 t["status"] = t.pop("yt_from", "pending")
+            if t["status"] in ("pending", "notfound") and t.get("yt_tried") and not t.get("yt_tried_ok"):
+                t.pop("yt_tried", None)
         if any("uri" not in t for t in self.lib["tracks"].values()):
             for pl in self.lib["playlists"].values():   # re-read the CSVs once to learn the Spotify links
                 pl["mtime"] = 0
@@ -483,6 +486,8 @@ class Plugin(BasePlugin):
 
     def youtube_batch(self):
         """spotDL batch in a thread: songs not found on Soulseek first, then the least popular ones."""
+        if time.monotonic() < self.yt_paused_until:
+            return
         if (self.yt_running >= youtube.WORKERS or not self.settings.get("youtube") or self.settings["quality"] not in c.QUALITIES
                 or self.paused_for_space or self.paused_for_limit or not youtube.spotdl_path()):
             return
@@ -514,11 +519,17 @@ class Plugin(BasePlugin):
 
     def youtube_done(self, urls, found):
         self.yt_running -= 1
+        blocked = not found and len(urls) >= 10
+        if blocked:   # YouTube refused the whole batch (bot check): songs go back, try later
+            self.yt_paused_until = time.monotonic() + youtube.BLOCKED_PAUSE
+            self.log("YouTube Music is blocking downloads right now: pausing it for %d min", (youtube.BLOCKED_PAUSE // 60,))
         for url, key in urls.items():
             t = self.lib["tracks"][key]
-            t["yt_tried"] = True
+            if not blocked:
+                t["yt_tried"] = True
             previous = t.pop("yt_from", "pending")
             if url in found:
+                t["yt_tried_ok"] = True
                 t["status"] = "queued"          # importing
                 t["source"] = "youtube"
                 self.import_file(key, found[url])

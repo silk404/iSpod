@@ -10,7 +10,7 @@ iSpod is a plugin for [Nicotine+](https://github.com/nicotine-plus/nicotine-plus
 flowchart LR
     A[Playlist CSVs<br/>~/iPod-CSV] -->|read every 15 s| B[Library index<br/>one entry per song,<br/>duplicates merged]
     I[(iPod)] -->|songs already there| B
-    B -->|least popular + not found,<br/>3 batches of 60 at a time| Y[spotDL<br/>YouTube Music]
+    B -->|least popular + not found,<br/>60 at a time| Y[spotDL<br/>YouTube Music]
     Y --> G
     B -->|most popular first,<br/>12 searches at a time| C[Soulseek search<br/>via Nicotine+]
     C --> D{Exact match?<br/>artist + title + length ±3 s<br/>MP3 320 or FLAC}
@@ -63,7 +63,7 @@ flowchart TB
 ## Features
 
 **Finding the right song, fast**
-- **Batch**: 4 Soulseek searches (more gets the account throttled), up to 200 downloads, and 3 spotDL batches of 60 at the same time. Every result is still checked for the **exact version**: same artist, all words of the title, and the same length as in the CSV (within 3 seconds). Live versions, remixes, instrumentals, karaoke, edits and so on are rejected unless the CSV title asks for them.
+- **Batch**: 4 Soulseek searches (more gets the account throttled), up to 200 downloads, and a spotDL batch of 60 (more makes YouTube block with a bot check; a blocked batch pauses YouTube for 30 min and the songs go back to the queue). Every result is still checked for the **exact version**: same artist, all words of the title, and the same length as in the CSV (within 3 seconds). Live versions, remixes, instrumentals, karaoke, edits and so on are rejected unless the CSV title asks for them.
 - **Two sources at the same time**: Soulseek (best quality, most popular songs first) and [spotDL](https://github.com/spotDL/spotify-downloader) (YouTube Music, ~128-160 kbps AAC, matched by the Spotify link and ISRC) for the least popular songs and the ones Soulseek does not have. Turn spotDL off in the settings to use Soulseek only.
 - **Most popular songs first** (Spotify popularity from the CSV), so the songs most likely to be shared come first and rare ones last.
 - If a download fails, the user goes offline or the queue takes longer than 5 minutes, the next best result is tried.
@@ -142,7 +142,7 @@ These run in a normal terminal (the `/ispod ...` commands only work inside Nicot
 ispod          # progress
 ispod open     # open the music folder
 ispod sync     # copy to the iPod (close Nicotine+ first)
-ispod turbo    # 3 extra YouTube Music batches next to Nicotine+ (faster; Ctrl+C to stop)
+ispod turbo    # 1 extra YouTube Music batch next to Nicotine+ (Ctrl+C to stop)
 ```
 
 ### Settings
@@ -184,7 +184,7 @@ python3 ~/.local/share/nicotine/plugins/ispod/ipodsync.py
 | `ispod/__init__.py` | Nicotine+ plugin: CSV folder, searches, downloads, auto-sync |
 | `ispod/ispod_common.py` | CSV reading, exact-match scoring, library import, cover art, iPod detection |
 | `ispod/cli.py` | `ispod` terminal command: status, open, sync, turbo |
-| `ispod/youtube.py` | spotDL batches (YouTube Music source, 3 batches of 60 in parallel) |
+| `ispod/youtube.py` | spotDL batches (YouTube Music source, pauses when YouTube blocks) |
 | `ispod/ipodsync.py` | Builds the iPod playlists and copies new songs (module and command line) |
 | `configure.py` | Writes the setup answers into the Nicotine+ config |
 | `ipodtool.c` | libgpod helper: list iPod tracks, add tracks and playlists in one database write |

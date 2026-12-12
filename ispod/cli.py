@@ -5,7 +5,7 @@
   ispod status     progress
   ispod sync       copy the library and playlists to the iPod now (close Nicotine+ first)
   ispod open       open the music folder
-  ispod turbo [N]  extra YouTube Music downloads next to Nicotine+ (N batches at once, default 3);
+  ispod turbo [N]  extra YouTube Music downloads next to Nicotine+ (N batches at once, default 1; more gets blocked by YouTube);
                    the plugin picks the songs up by itself. Stop with Ctrl+C.
 """
 import collections
@@ -83,6 +83,13 @@ def turbo(workers):
             if not batch:
                 return
             found = youtube.download_batch(batch)
+            if not found and len(batch) >= 10:
+                print(f"[turbo {n}] YouTube is blocking (bot check): waiting {youtube.BLOCKED_PAUSE // 60} min",
+                      flush=True)
+                with lock:
+                    claimed.difference_update(batch)
+                time.sleep(youtube.BLOCKED_PAUSE)
+                continue
             with lock:
                 totals["done"] += len(found)
                 totals["tried"] += len(batch)
@@ -106,7 +113,7 @@ def main():
     if cmd == "status":
         status()
     elif cmd == "turbo":
-        return turbo(int(sys.argv[2]) if len(sys.argv) > 2 else 3)
+        return turbo(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     elif cmd == "open":
         subprocess.Popen(["xdg-open", library_folder()])
     elif cmd == "sync":
