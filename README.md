@@ -2,12 +2,58 @@
 
 Turn your Spotify playlists into a lossless music library and put it on an iPod Classic — no iTunes.
 
-```
-playlist CSVs  ──►  Soulseek (Nicotine+)  ──►  ~/Music/iSpod/Artist/Album  ──►  iPod Classic
- (Exportify)        exact song, FLAC/320       tags + cover art                 playlists in CSV order
+iSpod is a plugin for [Nicotine+](https://github.com/nicotine-plus/nicotine-plus), the Soulseek client, plus a small helper (`ipodtool`, built on libgpod) that writes to the iPod.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Playlist CSVs<br/>~/iPod-CSV] -->|read every 15 s| B[Library index<br/>one entry per song,<br/>duplicates merged]
+    I[(iPod)] -->|songs already there| B
+    B -->|most popular first,<br/>4 searches at a time| C[Soulseek search<br/>via Nicotine+]
+    C --> D{Exact match?<br/>artist + title + length ±3 s<br/>FLAC or MP3 320}
+    D -->|no| E[Not found<br/>/ispod retry]
+    D -->|yes, fastest user| F[Download]
+    F -->|failed or slow queue| D
+    F --> G[Import<br/>tags from CSV + cover art]
+    G --> H[~/Music/iSpod/<br/>Artist/Album/NN Title.flac]
+    H -->|/ispod sync or auto on plug-in| J[ipodsync<br/>FLAC to ALAC, backup iTunesDB]
+    J -->|add songs + playlists in CSV order| I
 ```
 
-iSpod is a plugin for [Nicotine+](https://github.com/nicotine-plus/nicotine-plus), the Soulseek client, plus a small helper (`ipodtool`, built on libgpod) that writes to the iPod.
+### Life of one song
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: found in a CSV
+    pending --> on_ipod: already on the iPod
+    pending --> searching
+    searching --> queued: exact match found
+    searching --> notfound: no exact match
+    notfound --> pending: /ispod retry
+    queued --> queued: failed or queue over 20 min, try next user
+    queued --> downloaded: saved in ~/Music/iSpod
+    downloaded --> on_ipod: /ispod sync
+    on_ipod --> [*]
+```
+
+### Components
+
+```mermaid
+flowchart TB
+    subgraph Nicotine+ process
+        P[ispod/__init__.py<br/>plugin: CSV scan, searches,<br/>downloads, auto-sync]
+        C[ispod/ispod_common.py<br/>CSV reader, match scoring,<br/>import, covers, iPod detection]
+        S[ispod/ipodsync.py<br/>playlist builder, ALAC conversion]
+    end
+    T[ipodtool<br/>C + libgpod]
+    P --> C
+    P --> S
+    S --> C
+    S -->|stdin commands| T
+    T -->|iTunesDB, ArtworkDB, files| IPOD[(iPod)]
+    P -->|library.json| L[(~/.local/share/ispod)]
+```
 
 ## Features
 
