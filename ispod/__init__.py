@@ -80,7 +80,7 @@ class Plugin(BasePlugin):
         self.paused_for_limit = False
         self.converting = False
         self.playlists_dirty = True
-        self.yt_busy = False
+        self.yt_running = 0
 
     # ---- lifecycle -----------------------------------------------------------------
 
@@ -468,7 +468,8 @@ class Plugin(BasePlugin):
             self.check_downloads()
             self.auto_retry()
         self.convert_existing()
-        self.youtube_batch()
+        for _ in range(youtube.WORKERS):
+            self.youtube_batch()
         if self.playlists_dirty:
             self.playlists_dirty = False
             c.write_playlists(self.lib, self.settings["library_folder"])
@@ -482,7 +483,7 @@ class Plugin(BasePlugin):
 
     def youtube_batch(self):
         """spotDL batch in a thread: songs not found on Soulseek first, then the least popular ones."""
-        if (self.yt_busy or not self.settings.get("youtube") or self.settings["quality"] not in c.QUALITIES
+        if (self.yt_running >= youtube.WORKERS or not self.settings.get("youtube") or self.settings["quality"] not in c.QUALITIES
                 or self.paused_for_space or self.paused_for_limit or not youtube.spotdl_path()):
             return
         tracks = self.lib["tracks"]
@@ -501,7 +502,7 @@ class Plugin(BasePlugin):
         for k in keys:
             tracks[k]["yt_from"] = tracks[k]["status"]
             tracks[k]["status"] = "youtube"
-        self.yt_busy = True
+        self.yt_running += 1
         self.dirty = True
         urls = {tracks[k]["uri"]: k for k in keys}
 
@@ -512,7 +513,7 @@ class Plugin(BasePlugin):
         threading.Thread(target=work, daemon=True).start()
 
     def youtube_done(self, urls, found):
-        self.yt_busy = False
+        self.yt_running -= 1
         for url, key in urls.items():
             t = self.lib["tracks"][key]
             t["yt_tried"] = True
