@@ -94,13 +94,13 @@ def sync(lib, mount, log=print):
             playlists.append("\t".join(["P", "R" if ours else "N", clean(ours or name)] + items))
 
     if not commands and not playlists:
-        log("Nada para pasar al iPod.")
+        log("Nothing to copy to the iPod.")
         return {}, {}
 
     os.makedirs(c.BACKUP_DIR, exist_ok=True)
     shutil.copy2(os.path.join(mount, "iPod_Control", "iTunes", "iTunesDB"),
                  os.path.join(c.BACKUP_DIR, "iTunesDB-" + datetime.now().strftime("%Y%m%d-%H%M%S")))
-    log(f"Pasando {len(commands)} canciones nuevas y {len(playlists)} playlists al iPod…")
+    log(f"Copying {len(commands)} new songs and {len(playlists)} playlists to the iPod…")
     proc = subprocess.run([c.IPODTOOL, "sync", mount], input="\n".join(commands + playlists) + "\n",
                           capture_output=True, text=True, env=env)
     for path in temp:
@@ -111,7 +111,7 @@ def sync(lib, mount, log=print):
     for line in proc.stderr.splitlines()[-5:]:
         log(line)
     if proc.returncode not in (0, 2):
-        log("No se escribió nada en el iPod.")
+        log("Nothing was written to the iPod.")
         return {}, {}
     added, names = {}, {}
     by_clean = {clean(n): n for n in lib["playlists"]}
@@ -138,7 +138,7 @@ def apply_result(lib, added, names):
 def main():
     mount = c.find_ipod()
     if not mount:
-        print("No encuentro el iPod. Enchufalo y esperá a que aparezca montado.")
+        print("iPod not found. Plug it in and wait until it is mounted.")
         return 3
     lib = c.load_library()
     added, names = sync(lib, mount)

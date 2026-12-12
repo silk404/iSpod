@@ -1,33 +1,46 @@
 # iSpod
 
-Playlists en CSV (Spotify exportado con Exportify, o cualquier CSV con artista y título) → Soulseek con Nicotine+ → biblioteca ordenada por disco → iPod Classic. Sin iTunes, enchufar y listo.
+Playlist CSVs (Spotify exported with Exportify, or any CSV with artist and title) → Soulseek via Nicotine+ → a music library sorted by album → iPod Classic. No iTunes, plug and play.
 
-## Qué hace
+## What it does
 
-- **Una canción a la vez, la versión exacta**: mismo artista, título y duración (±3 s). Descarta versiones en vivo, remixes, instrumentales y karaoke que el CSV no pida.
-- **Mejor calidad primero**: FLAC (la mayor resolución disponible); si no hay, MP3 320; nunca menos de 192 kbps. Si un usuario no responde o tiene mucha cola, prueba con el siguiente.
-- **Cada canción se baja una sola vez**, aunque esté en varias playlists.
-- **Biblioteca como discos normales**: `~/Music/iSpod/Artista/Álbum/`, con etiquetas corregidas desde el CSV y portada (`cover.jpg` y embebida; si el archivo no trae, la busca en iTunes).
-- **No baja lo que ya está en tu iPod.**
-- **Al enchufar el iPod**: cada CSV se vuelve una playlist del iPod en el mismo orden, usando las canciones que ya tenías más las nuevas (FLAC → ALAC 16 bits/44,1 kHz, MP3 tal cual, con portada). **No borra ni cambia nada de lo que ya hay**, no pisa playlists tuyas con el mismo nombre, hace copia de `iTunesDB` antes de escribir y no llena el iPod del todo.
-- **Frena solo** si al disco le quedan menos de 5 GB.
+- **One song at a time, the exact version**: same artist, title and length (within 3 seconds of the length in the CSV). Live versions, remixes, instrumentals and karaoke are skipped unless the CSV asks for them.
+- **Best quality first**: FLAC (highest resolution available); otherwise MP3 320; never below 192 kbps. If a user is offline or has a long queue, the next user is tried.
+- **Each song is downloaded once**, even if it is in several playlists.
+- **Library sorted like normal albums**: `~/Music/iSpod/Artist/Album/`, tags fixed from the CSV, with cover art (`cover.jpg` and embedded; looked up on iTunes when the file has none).
+- **Songs already on your iPod are not downloaded.**
+- **When the iPod is plugged in**, every CSV becomes an iPod playlist in the same order, using the songs already on the iPod plus the new ones (FLAC → ALAC 16-bit/44.1 kHz, MP3 as is, with cover art). **Nothing on the iPod is deleted or changed**, your own playlists with the same name are left alone, `iTunesDB` is backed up before writing, and the iPod is never filled to the last byte.
+- **Pauses by itself** when less than 5 GB is left on the disk.
 
-## Instalar (Ubuntu/Debian, sin sudo)
+## Install (Ubuntu/Debian, no sudo)
 
 ```bash
 git clone https://github.com/silk404/iSpod && cd iSpod && ./install.sh
 ```
 
-Necesita `gcc`, `ffmpeg` y `pipx`. Instala Nicotine+, baja `libgpod` en tu carpeta de usuario, compila `ipodtool`, instala el plugin y hace que Nicotine+ arranque al iniciar sesión.
+Needs `gcc`, `ffmpeg` and `pipx`. The installer installs Nicotine+, downloads `libgpod` into your home folder, builds `ipodtool`, installs the plugin and starts Nicotine+ when you log in.
 
-## Usar
+## Use
 
-1. Abrí Nicotine+, iniciá sesión en Soulseek y activá el plugin **iSpod** (Preferencias → Plugins).
-2. Poné tus CSV en `~/iPod-CSV`.
-3. Enchufá el iPod.
+1. Open Nicotine+, log in to Soulseek and enable the **iSpod** plugin (Preferences → Plugins).
+2. Put your CSV files in `~/iPod-CSV`.
+3. Plug in the iPod.
 
-En cualquier chat de Nicotine+: `/ispod status` (progreso), `/ispod sync` (pasar al iPod ahora), `/ispod retry` (volver a buscar las no encontradas). Las carpetas y opciones se cambian en Preferencias → Plugins → iSpod.
+In any Nicotine+ chat:
 
-Sincronizar sin Nicotine+: `python3 ~/.local/share/nicotine/plugins/ispod/ipodsync.py`
+| Command | What it does |
+|---|---|
+| `/ispod status` | progress |
+| `/ispod sync` | copy to the iPod now |
+| `/ispod retry` | search again for songs that were not found |
+| `/ispod scan` | re-read the CSV folder |
 
-Probado con iPod Classic 6G (80 GB). Los iPod Classic necesitan la base de datos firmada; iSpod usa el número de serie USB del iPod para eso. Las copias de `iTunesDB` quedan en `~/.local/share/ispod/backups`.
+Folders and options are in Preferences → Plugins → iSpod. To download everything to the computer first and copy to the iPod later, turn off "Copy to the iPod automatically" and use `/ispod sync` when you are ready.
+
+Sync without Nicotine+: `python3 ~/.local/share/nicotine/plugins/ispod/ipodsync.py`
+
+## Notes
+
+- iPod Classic databases must be signed; iSpod uses the iPod's USB serial number for that, and detects the model from USB so album art is written.
+- `iTunesDB` backups are kept in `~/.local/share/ispod/backups`.
+- Developed with an iPod Classic 6G (80 GB). Writing was tested on a copy of that iPod's database.

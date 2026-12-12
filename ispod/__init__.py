@@ -33,13 +33,13 @@ class Plugin(BasePlugin):
             "skip_on_ipod": True,
         }
         self.metasettings = {
-            "csv_folder": {"description": "Carpeta con los CSV de las playlists", "type": "file", "chooser": "folder"},
-            "library_folder": {"description": "Carpeta de la música (Artista/Álbum)", "type": "file",
+            "csv_folder": {"description": "Folder with the playlist CSV files", "type": "file", "chooser": "folder"},
+            "library_folder": {"description": "Music library folder (Artist/Album)", "type": "file",
                                "chooser": "folder"},
-            "min_free_gb": {"description": "Pausar descargas cuando queden estos GB libres", "type": "int",
+            "min_free_gb": {"description": "Pause downloads when free disk space drops below (GB)", "type": "int",
                             "minimum": 1},
-            "auto_sync": {"description": "Pasar al iPod automáticamente al enchufarlo", "type": "bool"},
-            "skip_on_ipod": {"description": "No bajar canciones que ya están en el iPod", "type": "bool"},
+            "auto_sync": {"description": "Copy to the iPod automatically when it is plugged in", "type": "bool"},
+            "skip_on_ipod": {"description": "Do not download songs already on the iPod", "type": "bool"},
         }
         self.commands = {
             "ispod": {"callback": self.ispod_command, "description": "iSpod: status | sync | scan | retry",
@@ -70,7 +70,7 @@ class Plugin(BasePlugin):
         events.connect("file-search-response", self.on_search_response)
         self.timers = [events.schedule(delay=1, callback=self.tick_search, repeat=True),
                        events.schedule(delay=15, callback=self.tick_slow, repeat=True)]
-        self.log("listo. CSV: %s  Música: %s", (self.settings["csv_folder"], self.settings["library_folder"]))
+        self.log("ready. CSV: %s  Music: %s", (self.settings["csv_folder"], self.settings["library_folder"]))
         self.tick_slow()
 
     def disable(self):
@@ -105,18 +105,18 @@ class Plugin(BasePlugin):
                     t["status"] = "pending"
                     n += 1
             self.dirty = True
-            self.output(f"{n} canciones vuelven a buscarse.")
+            self.output(f"{n} songs will be searched again.")
         else:
             self.output(self.summary())
 
     def summary(self):
-        names = {"pending": "por buscar", "searching": "buscando", "queued": "bajando",
-                 "downloaded": "en la biblioteca", "on_ipod": "ya estaban en el iPod", "notfound": "no encontradas"}
+        names = {"pending": "to search", "searching": "searching", "queued": "downloading",
+                 "downloaded": "in the library", "on_ipod": "already on the iPod", "notfound": "not found"}
         counts = {}
         for t in self.lib["tracks"].values():
             counts[t["status"]] = counts.get(t["status"], 0) + 1
         parts = [f"{counts[k]} {v}" for k, v in names.items() if counts.get(k)]
-        return (f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} canciones únicas: "
+        return (f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} unique songs: "
                 + ", ".join(parts))
 
     # ---- CSV -> library ----------------------------------------------------------
@@ -139,7 +139,7 @@ class Plugin(BasePlugin):
             try:
                 rows = c.read_csv(path)
             except (OSError, ValueError) as err:
-                self.log("no pude leer %s: %s", (fn, err))
+                self.log("could not read %s: %s", (fn, err))
                 self.csv_mtimes[path] = mtime
                 continue
             keys = []
@@ -155,7 +155,7 @@ class Plugin(BasePlugin):
         if changed:
             self.dirty = True
             self.mark_on_ipod()
-            self.log("%d playlists leídas. %s", (changed, self.summary()))
+            self.log("%d playlists read. %s", (changed, self.summary()))
 
     def mark_on_ipod(self):
         if not self.settings["skip_on_ipod"] or self.ipod_index is None:
@@ -169,7 +169,7 @@ class Plugin(BasePlugin):
                     n += 1
         if n:
             self.dirty = True
-            self.log("%d canciones ya están en el iPod: no se bajan", (n,))
+            self.log("%d songs are already on the iPod: skipped", (n,))
 
     # ---- search: one song at a time --------------------------------------------
 
@@ -233,7 +233,7 @@ class Plugin(BasePlugin):
         if not t.get("candidates"):
             t["status"] = "notfound"
             t.pop("candidates", None)
-            self.log("no encontrada: %s - %s", (t["artist"], t["title"]))
+            self.log("not found: %s - %s", (t["artist"], t["title"]))
             return
         cand = t["candidates"].pop(0)
         folder = os.path.join(self.core.downloads.get_default_download_folder(), "iSpod-incoming")
@@ -241,7 +241,7 @@ class Plugin(BasePlugin):
         self.core.downloads.enqueue_download(cand["user"], cand["path"], folder_path=folder, size=cand["size"],
                                              file_attributes={int(k): v for k, v in cand["attrs"].items()})
         kind = cand["path"].rsplit(".", 1)[-1].upper()
-        self.log("bajando %s - %s [%s, %s]", (t["artist"], t["title"], kind, cand["user"]))
+        self.log("downloading %s - %s [%s, %s]", (t["artist"], t["title"], kind, cand["user"]))
 
     # ---- downloads -> library ----------------------------------------------------
 
@@ -271,7 +271,7 @@ class Plugin(BasePlugin):
         self.importing.discard(key)
         t = self.lib["tracks"][key]
         if isinstance(result, Exception):
-            self.log("error guardando %s - %s: %s", (t["artist"], t["title"], result))
+            self.log("error saving %s - %s: %s", (t["artist"], t["title"], result))
             t["status"] = "pending"
         else:
             t.update(status="downloaded", file=result[0], cover=result[1])
@@ -308,7 +308,7 @@ class Plugin(BasePlugin):
         paused = free_gb < self.settings["min_free_gb"]
         if paused != self.paused_for_space:
             self.paused_for_space = paused
-            self.log("disco casi lleno (%.1f GB libres): pausa" if paused else "hay espacio: sigo", (free_gb,))
+            self.log("disk almost full (%.1f GB free): paused" if paused else "disk space OK (%.1f GB free): resuming", (free_gb,))
         if self.online():
             self.check_downloads()
         self.check_ipod()
@@ -328,9 +328,9 @@ class Plugin(BasePlugin):
         try:
             self.ipod_index = c.IpodIndex(c.ipod_tracks(mount))
         except (OSError, ValueError) as err:
-            self.log("no pude leer el iPod: %s", (err,))
+            self.log("could not read the iPod: %s", (err,))
             return
-        self.log("iPod conectado en %s", (mount,))
+        self.log("iPod connected at %s", (mount,))
         self.mark_on_ipod()
         if autosync and self.settings["auto_sync"]:
             self.start_sync()
@@ -338,7 +338,7 @@ class Plugin(BasePlugin):
     def start_sync(self, force=False):
         mount = c.find_ipod()
         if not mount:
-            self.log("enchufá el iPod para sincronizar")
+            self.log("plug in the iPod to sync")
             return
         if self.busy_sync:
             return

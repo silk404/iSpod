@@ -85,7 +85,7 @@ def read_csv(path):
     header = {h.lower().strip(): h for h in rows[0].keys() if h}
     col = {k: next((header[c] for c in names if c in header), None) for k, names in CSV_COLUMNS.items()}
     if not col["title"] or not col["artist"]:
-        raise ValueError(f"sin columnas de artista/título: {list(rows[0].keys())}")
+        raise ValueError(f"no artist/title columns: {list(rows[0].keys())}")
 
     def get(row, name):
         return (row.get(col[name]) or "").strip() if col[name] else ""
