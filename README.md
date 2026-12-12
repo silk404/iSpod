@@ -142,6 +142,7 @@ These run in a normal terminal (the `/ispod ...` commands only work inside Nicot
 ispod          # progress
 ispod open     # open the music folder
 ispod sync     # copy to the iPod (close Nicotine+ first)
+ispod turbo    # 3 extra YouTube Music batches next to Nicotine+ (faster; Ctrl+C to stop)
 ```
 
 ### Settings
@@ -182,7 +183,7 @@ python3 ~/.local/share/nicotine/plugins/ispod/ipodsync.py
 |---|---|
 | `ispod/__init__.py` | Nicotine+ plugin: CSV folder, searches, downloads, auto-sync |
 | `ispod/ispod_common.py` | CSV reading, exact-match scoring, library import, cover art, iPod detection |
-| `ispod/cli.py` | `ispod` terminal command: status, open, sync |
+| `ispod/cli.py` | `ispod` terminal command: status, open, sync, turbo |
 | `ispod/youtube.py` | spotDL batches (YouTube Music source, 3 batches of 60 in parallel) |
 | `ispod/ipodsync.py` | Builds the iPod playlists and copies new songs (module and command line) |
 | `configure.py` | Writes the setup answers into the Nicotine+ config |

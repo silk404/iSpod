@@ -5,6 +5,8 @@
   ispod status     progress
   ispod sync       copy the library and playlists to the iPod now (close Nicotine+ first)
   ispod open       open the music folder
+  ispod turbo [N]  extra YouTube Music downloads next to Nicotine+ (N batches at once, default 3);
+                   the plugin picks the songs up by itself. Stop with Ctrl+C.
 """
 import collections
 import os
@@ -54,10 +56,57 @@ def status():
     print("Nicotine+:    " + ("running" if running else "NOT running - start it with: nicotine"))
 
 
+def turbo(workers):
+    """More spotDL batches in parallel, outside Nicotine+. Never writes library.json: the plugin
+    imports whatever lands in the staging folder."""
+    import threading
+    import youtube
+
+    if not youtube.spotdl_path():
+        print("spotDL is not installed: pipx install spotdl")
+        return 1
+    claimed, lock = set(), threading.Lock()
+    totals = {"done": 0, "tried": 0}
+
+    def next_batch():
+        lib = c.load_library()
+        pending = sorted(((t.get("popularity", 0), t["uri"]) for t in lib["tracks"].values()
+                          if t["status"] == "pending" and t.get("uri") and not t.get("yt_tried")), reverse=True)
+        with lock:
+            batch = [u for _p, u in pending if u not in claimed and not youtube.staged([u])][:youtube.BATCH]
+            claimed.update(batch)
+        return batch
+
+    def worker(n):
+        while True:
+            batch = next_batch()
+            if not batch:
+                return
+            found = youtube.download_batch(batch)
+            with lock:
+                totals["done"] += len(found)
+                totals["tried"] += len(batch)
+            print(f"[turbo {n}] {len(found)} of {len(batch)} downloaded  (total {totals['done']} of {totals['tried']})",
+                  flush=True)
+
+    print(f"turbo: {workers} extra YouTube Music batches, most popular songs first. Ctrl+C to stop.")
+    threads = [threading.Thread(target=worker, args=(i + 1,), daemon=True) for i in range(workers)]
+    for t in threads:
+        t.start()
+    try:
+        for t in threads:
+            t.join()
+    except KeyboardInterrupt:
+        print("stopped")
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd == "status":
         status()
+    elif cmd == "turbo":
+        return turbo(int(sys.argv[2]) if len(sys.argv) > 2 else 3)
     elif cmd == "open":
         subprocess.Popen(["xdg-open", library_folder()])
     elif cmd == "sync":
