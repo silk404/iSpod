@@ -43,13 +43,26 @@ def download_batch(urls, log=print):
     return staged(urls)
 
 
+def complete(path):
+    """False for a file still being written or cut off (e.g. by a restart)."""
+    import time
+    if time.time() - os.path.getmtime(path) < 30:
+        return False
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                         capture_output=True, text=True)
+    try:
+        return float(out.stdout.strip() or 0) > 5
+    except ValueError:
+        return False
+
+
 def staged(urls):
     """{url: file} for the songs of these Spotify links that are already in the staging folder."""
     found = {}
     for url in urls:
         for ext in ("m4a", "opus", "mp3"):
             path = os.path.join(STAGING, f"{track_id(url)}.{ext}")
-            if os.path.isfile(path) and os.path.getsize(path) > 10000:
+            if os.path.isfile(path) and os.path.getsize(path) > 10000 and complete(path):
                 found[url] = path
                 break
     return found
