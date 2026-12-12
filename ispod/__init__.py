@@ -13,11 +13,11 @@ from pynicotine.slskmessages import UserStatus
 import ispod_common as c
 import ipodsync
 
-PARALLEL_SEARCHES = 12      # searches running at the same time (batch)
+PARALLEL_SEARCHES = 16      # searches running at the same time (batch)
 SEARCH_WAIT = 8             # seconds collecting results of one search
 SEARCH_GAP = 1              # minimum pause between starting two searches
-MAX_ACTIVE = 100            # songs downloading at the same time
-QUEUE_PATIENCE = 20 * 60    # a remote queue longer than this: try the next user
+MAX_ACTIVE = 200            # songs downloading at the same time
+QUEUE_PATIENCE = 5 * 60     # waiting in a user's queue longer than this: try the next user
 MAX_CANDIDATES = 10
 ACTIVE = {"Queued", "Getting status", "Transferring"}
 RETRY_EVERY = 30 * 60       # when everything was searched, retry "not found" songs this often
@@ -92,16 +92,41 @@ class Plugin(BasePlugin):
         self.tick_slow()
         self.ask_quality()
 
-    def ask_quality(self):
-        """Show the quality question with the measured space and a suggestion."""
+    def ask_quality(self, force=False):
+        """Ask the user for the quality: a window with one button per quality (and the same in the log)."""
         q = self.settings["quality"]
-        self.log("%s", (self.space_advice(),))
-        if q in c.QUALITIES:
-            self.log("quality: %s (%s). Change it with: /ispod quality fit | 320 | flac", (q, c.QUALITIES[q]))
+        advice = self.space_advice()
+        self.log("%s", (advice,))
+        if q in c.QUALITIES and not force:
+            self.log("quality: %s (%s). Change it with /ispod quality", (q, c.QUALITIES[q]))
             return
-        self.log("CHOOSE THE QUALITY to start downloading. Type in any chat box:")
-        for name, text in c.QUALITIES.items():
-            self.log("   /ispod quality %s   -  %s", (name, text))
+        if not self.quality_dialog(advice):
+            self.log("choose the quality: /ispod quality fit | 320 | flac")
+
+    def quality_dialog(self, advice):
+        try:
+            import gc
+            from pynicotine.gtkgui.widgets.dialogs import MessageDialog
+            window = next(o for o in gc.get_objects() if type(o).__name__ == "MainWindow")
+        except Exception:  # headless or another UI: the log line is enough
+            return False
+        current = self.settings["quality"]
+        message = "\n".join(f"• {name}: {text}" for name, text in c.QUALITIES.items())
+        message += f"\n\n{advice}" + (f"\n\nNow: {current}" if current else "")
+        buttons = [(name, ("✓ " if name == current else "") + name) for name in c.QUALITIES]
+
+        def chosen(_dialog, response, _data):
+            if response in c.QUALITIES:
+                self.set_quality(response)
+
+        MessageDialog(parent=window, title="iSpod: choose the quality", message=message,
+                      callback=chosen, buttons=buttons).present()
+        return True
+
+    def set_quality(self, quality):
+        self.settings["quality"] = quality
+        self.last_size_check = 0
+        self.log("quality set to %s: %s", (quality, c.QUALITIES[quality]))
 
     def disable(self):
         events.disconnect("file-search-response", self.on_search_response)
@@ -130,12 +155,9 @@ class Plugin(BasePlugin):
         arg = parts[0] if parts else "status"
         if arg == "quality":
             if len(parts) < 2 or parts[1] not in c.QUALITIES:
-                self.output(f"quality is {self.settings['quality']}. Options:")
-                for q, text in c.QUALITIES.items():
-                    self.output(f"  /ispod quality {q}  -  {text}")
+                self.ask_quality(force=True)
                 return
-            self.settings["quality"] = parts[1]
-            self.output(f"quality set to {parts[1]}: {c.QUALITIES[parts[1]]}. Downloading.")
+            self.set_quality(parts[1])
             self.output(self.summary())
             return
         if arg == "upgrade":

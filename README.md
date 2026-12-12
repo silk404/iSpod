@@ -33,7 +33,7 @@ stateDiagram-v2
     searching --> queued: exact match found
     searching --> notfound: no exact match
     notfound --> pending: automatic retry or /ispod retry
-    queued --> queued: failed or queue over 20 min, try next user
+    queued --> queued: failed or queue over 5 min, try next user
     queued --> downloaded: saved in ~/Music/iSpod
     downloaded --> pending: /ispod upgrade (better quality later)
     downloaded --> on_ipod: /ispod sync
@@ -61,9 +61,9 @@ flowchart TB
 ## Features
 
 **Finding the right song, fast**
-- **Batch**: 12 searches and up to 100 downloads at the same time. Every result is still checked for the **exact version**: same artist, all words of the title, and the same length as in the CSV (within 3 seconds). Live versions, remixes, instrumentals, karaoke, edits and so on are rejected unless the CSV title asks for them.
+- **Batch**: 16 searches and up to 200 downloads at the same time. Every result is still checked for the **exact version**: same artist, all words of the title, and the same length as in the CSV (within 3 seconds). Live versions, remixes, instrumentals, karaoke, edits and so on are rejected unless the CSV title asks for them.
 - **Most popular songs first** (Spotify popularity from the CSV), so the songs most likely to be shared come first and rare ones last.
-- If a download fails, the user goes offline or the queue takes longer than 20 minutes, the next best result is tried.
+- If a download fails, the user goes offline or the queue takes longer than 5 minutes, the next best result is tried.
 - **Automatic retry**: when everything has been searched, songs that were not found are searched again every 30 minutes (up to 3 times), with a log line each time.
 
 **Quality that fits** (choose with `/ispod quality`)
@@ -140,7 +140,7 @@ Nicotine+ → Preferences → Plugins → iSpod:
 | Folder with the playlist CSV files | `~/iPod-CSV` |
 | Music library folder | `~/Music/iSpod` |
 | Pause downloads below (GB free) | 5 |
-| Quality | asked on first start (fit, 320 or flac) |
+| Quality | chosen in a window with buttons on first start (fit, 320 or flac); `/ispod quality` opens it again |
 | Size limit of the music library (GB) | 80 |
 | Copy to the iPod automatically when it is plugged in | on |
 | Do not download songs already on the iPod | on |
