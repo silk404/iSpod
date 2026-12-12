@@ -34,7 +34,7 @@ class Plugin(BasePlugin):
             "csv_folder": os.path.join(c.HOME, "iPod-CSV"),
             "library_folder": os.path.join(c.HOME, "Music", "iSpod"),
             "min_free_gb": 5,
-            "quality": "fit",
+            "quality": "",             # empty: ask the user on start
             "max_library_gb": 80,
             "auto_sync": True,
             "skip_on_ipod": True,
@@ -90,6 +90,18 @@ class Plugin(BasePlugin):
                        events.schedule(delay=15, callback=self.tick_slow, repeat=True)]
         self.log("ready. CSV: %s  Music: %s", (self.settings["csv_folder"], self.settings["library_folder"]))
         self.tick_slow()
+        self.ask_quality()
+
+    def ask_quality(self):
+        """Show the quality question with the measured space and a suggestion."""
+        q = self.settings["quality"]
+        self.log("%s", (self.space_advice(),))
+        if q in c.QUALITIES:
+            self.log("quality: %s (%s). Change it with: /ispod quality fit | 320 | flac", (q, c.QUALITIES[q]))
+            return
+        self.log("CHOOSE THE QUALITY to start downloading. Type in any chat box:")
+        for name, text in c.QUALITIES.items():
+            self.log("   /ispod quality %s   -  %s", (name, text))
 
     def disable(self):
         events.disconnect("file-search-response", self.on_search_response)
@@ -123,7 +135,7 @@ class Plugin(BasePlugin):
                     self.output(f"  /ispod quality {q}  -  {text}")
                 return
             self.settings["quality"] = parts[1]
-            self.output(f"quality set to {parts[1]}: {c.QUALITIES[parts[1]]}")
+            self.output(f"quality set to {parts[1]}: {c.QUALITIES[parts[1]]}. Downloading.")
             self.output(self.summary())
             return
         if arg == "upgrade":
@@ -162,7 +174,7 @@ class Plugin(BasePlugin):
         lines = [f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} unique songs: " + ", ".join(parts)]
         lines.append(f"batch: {len(self.searches)} searches and {counts.get('queued', 0)} downloads running now")
         q = self.settings["quality"]
-        quality = f"fit (AAC {self.bitrate()} kbps)" if q == "fit" else q
+        quality = f"fit (AAC {self.bitrate()} kbps)" if q == "fit" else (q or "NOT CHOSEN (/ispod quality)")
         lines.append(f"quality {quality}, library {self.library_gb:.1f} of {self.settings['max_library_gb']} GB")
         lines.append(self.space_advice())
         left = sum(counts.get(k, 0) for k in ("pending", "searching", "queued"))
@@ -261,6 +273,11 @@ class Plugin(BasePlugin):
             if now - s["start"] >= SEARCH_WAIT:
                 self.finish_search(token)
 
+        if self.settings["quality"] not in c.QUALITIES:
+            if now - getattr(self, "last_ask", 0) > 300:
+                self.last_ask = now
+                self.ask_quality()
+            return
         if (not self.online() or self.paused_for_space or self.paused_for_limit
                 or len(self.searches) >= PARALLEL_SEARCHES
                 or now - self.last_search < SEARCH_GAP):
@@ -466,6 +483,8 @@ class Plugin(BasePlugin):
         if self.converting:
             return
         quality, bitrate = self.settings["quality"], self.bitrate()
+        if quality not in c.QUALITIES:
+            return
         todo = [(k, t["file"]) for k, t in self.lib["tracks"].items()
                 if t["status"] == "downloaded" and t.get("file") and os.path.isfile(t["file"])
                 and t.get("encoded") != f"{quality}:{bitrate}"]

@@ -140,7 +140,7 @@ Nicotine+ → Preferences → Plugins → iSpod:
 | Folder with the playlist CSV files | `~/iPod-CSV` |
 | Music library folder | `~/Music/iSpod` |
 | Pause downloads below (GB free) | 5 |
-| Quality | fit |
+| Quality | asked on first start (fit, 320 or flac) |
 | Size limit of the music library (GB) | 80 |
 | Copy to the iPod automatically when it is plugged in | on |
 | Do not download songs already on the iPod | on |
