@@ -14,9 +14,9 @@ import ispod_common as c
 import ipodsync
 import youtube
 
-PARALLEL_SEARCHES = 16      # searches running at the same time (batch)
+PARALLEL_SEARCHES = 4       # searches at the same time (more gets the account throttled by the server)
 SEARCH_WAIT = 8             # seconds collecting results of one search
-SEARCH_GAP = 1              # minimum pause between starting two searches
+SEARCH_GAP = 3              # minimum pause between starting two searches
 MAX_ACTIVE = 200            # songs downloading at the same time
 QUEUE_PATIENCE = 5 * 60     # waiting in a user's queue longer than this: try the next user
 MAX_CANDIDATES = 10
@@ -205,6 +205,7 @@ class Plugin(BasePlugin):
             counts[t["status"]] = counts.get(t["status"], 0) + 1
         parts = [f"{counts[k]} {name}" for k, name in STATUS_NAMES.items() if counts.get(k)]
         lines = [f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} unique songs: " + ", ".join(parts)]
+        lines.append("Soulseek: " + ("connected" if self.online() else "NOT connected (server refusing login; YouTube Music continues)"))
         lines.append(f"batch: {len(self.searches)} Soulseek searches, {counts.get('queued', 0)} Soulseek downloads, "
                      f"{counts.get('youtube', 0)} YouTube Music downloads running now")
         q = self.settings["quality"]

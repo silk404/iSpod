@@ -10,8 +10,8 @@ import subprocess
 import ispod_common as c
 
 STAGING = os.path.join(c.CACHE_DIR, "spotdl")
-BATCH = 40
-THREADS = 8
+BATCH = 80
+THREADS = 16
 
 
 def spotdl_path():
