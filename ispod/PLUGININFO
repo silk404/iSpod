@@ -1,0 +1,4 @@
+Version = "2026-12-12r01"
+Authors = ["silk404"]
+Name = "iSpod"
+Description = "Playlist CSVs (Spotify/Exportify) -> Soulseek -> iPod Classic.\n\nPut CSVs in the CSV folder (default ~/iPod-CSV). Every song is searched one at a time, the exact version (same artist, title and length, no live/remix unless asked), FLAC first or the best quality available. Each song is downloaded once even if it is in several playlists, saved as Artist/Album with its cover, and when the iPod is plugged in every CSV becomes an iPod playlist in the same order. Nothing on the iPod is changed or deleted.\n\nCommand: /ispod status | sync | scan | retry"

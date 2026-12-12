@@ -3,7 +3,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-OPT="$HOME/.local/opt/ipodsync"
+OPT="$HOME/.local/opt/ispod"
 GPOD="$HOME/.local/opt/libgpod"
 PLUGINS="$HOME/.local/share/nicotine/plugins"
 ARCH=$(dpkg --print-architecture)
@@ -37,11 +37,10 @@ gcc -O2 -Wall -o "$OPT/ipodtool" "$HERE/ipodtool.c" \
   -I"$R/usr/include/gpod-1.0" -I"$R/usr/include/glib-2.0" -I"$R/usr/lib/$LIBDIR/glib-2.0/include" \
   -L"$R/usr/lib/$LIBDIR" -Wl,-rpath,"$R/usr/lib/$LIBDIR" \
   -lgpod -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0
-install -m 755 "$HERE/ipodsync.py" "$OPT/ipodsync.py"
 
 echo "==> plugin de Nicotine+"
-mkdir -p "$PLUGINS/csv_ipod" "$HOME/iPod-CSV"
-install -m 644 "$HERE/plugin/csv_ipod/"* "$PLUGINS/csv_ipod/"
+mkdir -p "$PLUGINS/ispod" "$HOME/iPod-CSV" "$HOME/Music/iSpod"
+install -m 644 "$HERE/ispod/"* "$PLUGINS/ispod/"
 
 echo "==> arranque automático de Nicotine+ al iniciar sesión"
 mkdir -p "$HOME/.config/autostart"
@@ -56,8 +55,8 @@ EOF
 CFG="$HOME/.config/nicotine/config"
 if pgrep -f 'bin/nicotine' >/dev/null; then
   echo
-  echo "Nicotine+ está abierto: activá el plugin escribiendo en cualquier chat:  /plugin toggle csv_ipod"
-  echo "(o Preferencias -> Plugins -> CSV to iPod)."
+  echo "Nicotine+ está abierto: activá el plugin escribiendo en cualquier chat:  /plugin toggle ispod"
+  echo "(o Preferencias -> Plugins -> iSpod)."
 elif [ -f "$CFG" ]; then
   python3 - "$CFG" <<'EOF'
 import ast, re, sys
@@ -65,8 +64,8 @@ p = sys.argv[1]; s = open(p, encoding="utf-8").read()
 m = re.search(r"^(enabled = )(\[.*\])$", s, re.M)
 if m:
     lst = ast.literal_eval(m.group(2))
-    if "csv_ipod" not in lst:
-        lst.append("csv_ipod")
+    if "ispod" not in lst:
+        lst.append("ispod")
         s = s[:m.start()] + m.group(1) + repr(lst) + s[m.end():]
         open(p, "w", encoding="utf-8").write(s)
 EOF
