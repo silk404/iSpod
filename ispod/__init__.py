@@ -1,4 +1,4 @@
-"""iSpod: playlist CSVs -> Soulseek (exact song, FLAC first) -> music library -> iPod."""
+"""iSpod: playlist CSVs -> Soulseek (exact song, FLAC or MP3 320) -> music library -> iPod."""
 
 import copy
 import os
@@ -13,12 +13,15 @@ from pynicotine.slskmessages import UserStatus
 import ispod_common as c
 import ipodsync
 
-SEARCH_WAIT = 12            # seconds collecting results of one search
-SEARCH_GAP = 3              # pause between searches
+PARALLEL_SEARCHES = 4       # searches running at the same time (batch)
+SEARCH_WAIT = 8             # seconds collecting results of one search
+SEARCH_GAP = 2              # minimum pause between starting two searches
+MAX_ACTIVE = 25             # songs downloading at the same time
 QUEUE_PATIENCE = 20 * 60    # a remote queue longer than this: try the next user
-MAX_ACTIVE = 15             # songs downloading at the same time
 MAX_CANDIDATES = 10
 ACTIVE = {"Queued", "Getting status", "Transferring"}
+STATUS_NAMES = {"pending": "to search", "searching": "searching", "queued": "downloading",
+                "downloaded": "in the library", "on_ipod": "already on the iPod", "notfound": "not found"}
 
 
 class Plugin(BasePlugin):
@@ -46,19 +49,19 @@ class Plugin(BasePlugin):
                       "parameters": ["[status|sync|scan|retry]"]},
         }
         self.lib = None
-        self.search = None
+        self.searches = {}          # search token -> {"key", "attempt", "start", "results"}
         self.last_search = 0
         self.timers = []
         self.dirty = False
-        self.busy_sync = False
         self.importing = set()
+        self.busy_sync = False
+        self.new_since_sync = False
         self.ipod_mount = None
         self.ipod_index = None
         self.paused_for_space = False
         self.csv_mtimes = {}
-        self.new_since_sync = False
 
-    # ---- lifecycle ---------------------------------------------------------
+    # ---- lifecycle -----------------------------------------------------------------
 
     def loaded_notification(self):
         os.makedirs(self.settings["csv_folder"], exist_ok=True)
@@ -75,13 +78,17 @@ class Plugin(BasePlugin):
 
     def disable(self):
         events.disconnect("file-search-response", self.on_search_response)
-        for t in self.timers:
-            events.cancel_scheduled(t)
-        if self.search:
-            self.core.search.remove_search(self.search["token"])
+        for timer in self.timers:
+            events.cancel_scheduled(timer)
+        for token, s in self.searches.items():
+            self.core.search.remove_search(token)
+            self.lib["tracks"][s["key"]]["status"] = "pending"
+        self.searches.clear()
         self.save(force=True)
 
     def shutdown_notification(self):
+        for s in self.searches.values():
+            self.lib["tracks"][s["key"]]["status"] = "pending"
         self.save(force=True)
 
     def save(self, force=False):
@@ -89,7 +96,7 @@ class Plugin(BasePlugin):
             c.save_library(self.lib)
             self.dirty = False
 
-    # ---- command -----------------------------------------------------------
+    # ---- command -------------------------------------------------------------------
 
     def ispod_command(self, args, **_unused):
         arg = (args or "status").strip().lower()
@@ -98,6 +105,7 @@ class Plugin(BasePlugin):
         elif arg == "scan":
             self.csv_mtimes.clear()
             self.scan_csvs()
+            self.output(self.summary())
         elif arg == "retry":
             n = 0
             for t in self.lib["tracks"].values():
@@ -110,16 +118,13 @@ class Plugin(BasePlugin):
             self.output(self.summary())
 
     def summary(self):
-        names = {"pending": "to search", "searching": "searching", "queued": "downloading",
-                 "downloaded": "in the library", "on_ipod": "already on the iPod", "notfound": "not found"}
         counts = {}
         for t in self.lib["tracks"].values():
             counts[t["status"]] = counts.get(t["status"], 0) + 1
-        parts = [f"{counts[k]} {v}" for k, v in names.items() if counts.get(k)]
-        return (f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} unique songs: "
-                + ", ".join(parts))
+        parts = [f"{counts[k]} {name}" for k, name in STATUS_NAMES.items() if counts.get(k)]
+        return f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} unique songs: " + ", ".join(parts)
 
-    # ---- CSV -> library ----------------------------------------------------------
+    # ---- CSV files -> library ----------------------------------------------------------
 
     def scan_csvs(self):
         folder = self.settings["csv_folder"]
@@ -136,21 +141,23 @@ class Plugin(BasePlugin):
             if self.csv_mtimes.get(path) == mtime or (known and known.get("mtime") == mtime):
                 self.csv_mtimes[path] = mtime
                 continue
+            self.csv_mtimes[path] = mtime
             try:
                 rows = c.read_csv(path)
             except (OSError, ValueError) as err:
                 self.log("could not read %s: %s", (fn, err))
-                self.csv_mtimes[path] = mtime
                 continue
             keys = []
             for row in rows:
                 key = c.track_key(row["artist"], row["title"])
-                if key not in self.lib["tracks"]:
+                track = self.lib["tracks"].get(key)
+                if track is None:
                     self.lib["tracks"][key] = dict(row, status="pending")
+                else:
+                    track["popularity"] = max(track.get("popularity", 0), row["popularity"])
                 if key not in keys:
                     keys.append(key)
             self.lib["playlists"][name] = {"csv": path, "mtime": mtime, "keys": keys}
-            self.csv_mtimes[path] = mtime
             changed += 1
         if changed:
             self.dirty = True
@@ -171,68 +178,75 @@ class Plugin(BasePlugin):
             self.dirty = True
             self.log("%d songs are already on the iPod: skipped", (n,))
 
-    # ---- search: one song at a time --------------------------------------------
+    # ---- searching: several songs at a time, each checked for the exact version ----------
 
     def online(self):
         return self.core.users.login_status != UserStatus.OFFLINE
 
     def tick_search(self):
         now = time.monotonic()
-        if self.search:
-            if now - self.search["start"] >= SEARCH_WAIT:
-                self.finish_search()
-            return
-        if not self.online() or now - self.last_search < SEARCH_GAP or self.paused_for_space:
+        for token, s in list(self.searches.items()):
+            if now - s["start"] >= SEARCH_WAIT:
+                self.finish_search(token)
+
+        if (not self.online() or self.paused_for_space or len(self.searches) >= PARALLEL_SEARCHES
+                or now - self.last_search < SEARCH_GAP):
             return
         if sum(t["status"] == "queued" for t in self.lib["tracks"].values()) >= MAX_ACTIVE:
             return
-        key = next((k for k, t in self.lib["tracks"].items() if t["status"] == "pending"), None)
-        if key:
-            self.start_search(key, 0)
+        # most popular songs first: they are the ones most likely shared on Soulseek
+        pending = [(t.get("popularity", 0), k) for k, t in self.lib["tracks"].items() if t["status"] == "pending"]
+        if pending:
+            self.start_search(max(pending)[1], 0)
 
     def start_search(self, key, attempt):
         t = self.lib["tracks"][key]
-        queries = c.search_queries(t)
         t["status"] = "searching"
-        self.core.search.do_search(queries[attempt], "global", switch_page=False)
-        self.search = {"token": self.core.search.token, "key": key, "attempt": attempt,
-                       "start": time.monotonic(), "results": []}
+        self.core.search.do_search(c.search_queries(t)[attempt], "global", switch_page=False)
+        token = self.core.search.token
+        self.searches[token] = {"key": key, "attempt": attempt, "start": time.monotonic(), "results": []}
         self.last_search = time.monotonic()
 
     def on_search_response(self, msg):
-        s = self.search
-        if not s or msg.token != s["token"] or not msg.list:
+        s = self.searches.get(msg.token)
+        if s is None or not msg.list:
             return
         for _code, path, size, _ext, attrs in msg.list:
             s["results"].append((msg.username, path, size, dict(attrs or {}),
                                  bool(msg.freeulslots), msg.inqueue or 0, msg.ulspeed or 0))
 
-    def finish_search(self):
-        s, self.search = self.search, None
-        self.core.search.remove_search(s["token"])
+    def finish_search(self, token):
+        s = self.searches.pop(token)
+        self.core.search.remove_search(token)
         t = self.lib["tracks"].get(s["key"])
         if t is None:
             return
         ranked, seen = [], set()
         for user, path, size, attrs, free, queue, speed in s["results"]:
             score = c.score_result(t, path, size, attrs)
-            if score and (user, path) not in seen:
-                seen.add((user, path))
-                ranked.append((score + (free, -queue, speed), user, path, size, attrs))
+            if score is None or (user, path) in seen:
+                continue
+            seen.add((user, path))
+            # exact version first, then the fastest user (free slot, short queue), FLAC over MP3 320
+            dur_ok, album_match, lossless = score
+            rank = (dur_ok, free, album_match, -(min(queue, 50) // 10), lossless, speed)
+            ranked.append((rank, user, path, size, attrs))
         ranked.sort(key=lambda r: r[0], reverse=True)
+
         if not ranked and s["attempt"] + 1 < len(c.search_queries(t)):
             self.start_search(s["key"], s["attempt"] + 1)
             return
         t["candidates"] = [{"user": u, "path": p, "size": z, "attrs": {str(k): v for k, v in a.items()}}
-                           for _sc, u, p, z, a in ranked[:MAX_CANDIDATES]]
+                           for _rank, u, p, z, a in ranked[:MAX_CANDIDATES]]
         self.enqueue(s["key"])
 
     def enqueue(self, key):
         t = self.lib["tracks"][key]
         self.dirty = True
         if not t.get("candidates"):
+            for k in ("candidates", "user", "vpath", "folder", "queued_at"):
+                t.pop(k, None)
             t["status"] = "notfound"
-            t.pop("candidates", None)
             self.log("not found: %s - %s", (t["artist"], t["title"]))
             return
         cand = t["candidates"].pop(0)
@@ -243,7 +257,7 @@ class Plugin(BasePlugin):
         kind = cand["path"].rsplit(".", 1)[-1].upper()
         self.log("downloading %s - %s [%s, %s]", (t["artist"], t["title"], kind, cand["user"]))
 
-    # ---- downloads -> library ----------------------------------------------------
+    # ---- finished downloads -> library ---------------------------------------------------
 
     def download_finished_notification(self, user, virtual_path, real_path):
         for key, t in self.lib["tracks"].items():
@@ -275,9 +289,9 @@ class Plugin(BasePlugin):
             t["status"] = "pending"
         else:
             t.update(status="downloaded", file=result[0], cover=result[1])
-            self.new_since_sync = True
             for k in ("candidates", "user", "vpath", "folder", "queued_at"):
                 t.pop(k, None)
+            self.new_since_sync = True
         self.dirty = True
 
     def check_downloads(self):
@@ -300,7 +314,7 @@ class Plugin(BasePlugin):
                     self.core.downloads.clear_downloads([tr])
                 self.enqueue(key)
 
-    # ---- slow loop: CSVs, disk space, iPod -----------------------------------------
+    # ---- every 15 s: CSV folder, disk space, downloads, iPod ---------------------------
 
     def tick_slow(self):
         self.scan_csvs()
@@ -308,7 +322,8 @@ class Plugin(BasePlugin):
         paused = free_gb < self.settings["min_free_gb"]
         if paused != self.paused_for_space:
             self.paused_for_space = paused
-            self.log("disk almost full (%.1f GB free): paused" if paused else "disk space OK (%.1f GB free): resuming", (free_gb,))
+            self.log("disk almost full (%.1f GB free): paused" if paused
+                     else "disk space OK (%.1f GB free): resuming", (free_gb,))
         if self.online():
             self.check_downloads()
         self.check_ipod()
@@ -330,10 +345,13 @@ class Plugin(BasePlugin):
         except (OSError, ValueError) as err:
             self.log("could not read the iPod: %s", (err,))
             return
-        self.log("iPod connected at %s", (mount,))
+        if autosync:
+            self.log("iPod connected at %s", (mount,))
         self.mark_on_ipod()
         if autosync and self.settings["auto_sync"]:
             self.start_sync()
+
+    # ---- iPod sync (runs in a thread) ------------------------------------------------
 
     def start_sync(self, force=False):
         mount = c.find_ipod()

@@ -32,6 +32,7 @@ CSV_COLUMNS = {
     "duration": ["duration (ms)", "duration_ms", "track duration (ms)", "duration", "duración", "duracion"],
     "date": ["release date", "album release date", "year", "date", "año"],
     "isrc": ["isrc"],
+    "popularity": ["popularity"],
 }
 
 
@@ -73,13 +74,11 @@ def safe_name(text, fallback="Unknown"):
 def read_csv(path):
     """Return the playlist rows of a CSV as dicts: artist, title, album, duration_ms, year, isrc."""
     with open(path, encoding="utf-8-sig", newline="") as f:
-        sample = f.read(4096)
+        header = f.readline()
         f.seek(0)
-        try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
-        except csv.Error:
-            dialect = csv.excel
-        rows = list(csv.DictReader(f, dialect=dialect))
+        # standard CSV quoting; only the delimiter is guessed (csv.Sniffer misreads "" quotes)
+        delimiter = max(",;\t", key=header.count)
+        rows = list(csv.DictReader(f, delimiter=delimiter))
     if not rows:
         return []
     header = {h.lower().strip(): h for h in rows[0].keys() if h}
@@ -93,7 +92,7 @@ def read_csv(path):
     out = []
     for row in rows:
         artist, title = get(row, "artist"), get(row, "title")
-        if not artist or not title:
+        if not artist or not title or "undefined" in (artist.lower(), title.lower()):
             continue
         raw, dur = get(row, "duration"), 0
         if ":" in raw:
@@ -103,8 +102,10 @@ def read_csv(path):
             dur = float(raw)
             dur = int(dur if dur > 10000 else dur * 1000)
         year = re.match(r"\d{4}", get(row, "date"))
+        pop = get(row, "popularity")
         out.append({"artist": artist, "title": title, "album": get(row, "album"), "duration_ms": dur,
-                    "year": int(year.group()) if year else 0, "isrc": get(row, "isrc")})
+                    "year": int(year.group()) if year else 0, "isrc": get(row, "isrc"),
+                    "popularity": int(pop) if pop.isdigit() else 0})
     return out
 
 
@@ -153,17 +154,17 @@ def score_result(track, path, size, attrs):
 
     bitrate = attrs.get(0) or 0
     if ext in LOSSLESS_EXT or (ext == "m4a" and bitrate >= 600):
-        tier, value = 3, (attrs.get(5) or 16) * 1000 + (attrs.get(4) or 44100) / 1000
+        lossless = 1
     else:
         if not bitrate and dur:
             bitrate = int(size * 8 / 1000 / dur)
-        if bitrate < 192:
+        if bitrate < 310 or attrs.get(2):     # only constant MP3/AAC 320
             return None
-        tier, value = (2 if bitrate >= 310 else 1), bitrate
+        lossless = 0
 
     album_words = [w for w in norm(track.get("album")).split() if w not in STOP_WORDS]
     album_match = bool(album_words) and all(w in pwords for w in album_words)
-    return (tier, dur_ok, album_match, value)
+    return (dur_ok, album_match, lossless)
 
 
 # ---- library -----------------------------------------------------------------
