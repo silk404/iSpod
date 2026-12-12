@@ -44,6 +44,8 @@ gcc -O2 -Wall -o "$OPT/ipodtool" "$HERE/ipodtool.c" \
 echo "==> Nicotine+ plugin"
 mkdir -p "$PLUGINS/ispod"
 install -m 644 "$HERE/ispod/"* "$PLUGINS/ispod/"
+chmod +x "$PLUGINS/ispod/cli.py"
+mkdir -p "$HOME/.local/bin" && ln -sf "$PLUGINS/ispod/cli.py" "$HOME/.local/bin/ispod"
 
 echo "==> start Nicotine+ automatically on login"
 mkdir -p "$HOME/.config/autostart"
