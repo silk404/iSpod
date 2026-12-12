@@ -1,4 +1,4 @@
-"""iSpod: playlist CSVs -> Soulseek (exact song, FLAC or MP3 320) -> music library -> iPod."""
+"""iSpod: playlist CSVs -> Soulseek (exact song) -> music library sized to fit -> iPod."""
 
 import copy
 import os
@@ -13,13 +13,15 @@ from pynicotine.slskmessages import UserStatus
 import ispod_common as c
 import ipodsync
 
-PARALLEL_SEARCHES = 8       # searches running at the same time (batch)
+PARALLEL_SEARCHES = 12      # searches running at the same time (batch)
 SEARCH_WAIT = 8             # seconds collecting results of one search
 SEARCH_GAP = 1              # minimum pause between starting two searches
-MAX_ACTIVE = 50             # songs downloading at the same time
+MAX_ACTIVE = 100            # songs downloading at the same time
 QUEUE_PATIENCE = 20 * 60    # a remote queue longer than this: try the next user
 MAX_CANDIDATES = 10
 ACTIVE = {"Queued", "Getting status", "Transferring"}
+RETRY_EVERY = 30 * 60       # when everything was searched, retry "not found" songs this often
+MAX_RETRIES = 3
 STATUS_NAMES = {"pending": "to search", "searching": "searching", "queued": "downloading",
                 "downloaded": "in the library", "on_ipod": "already on the iPod", "notfound": "not found"}
 
@@ -32,6 +34,8 @@ class Plugin(BasePlugin):
             "csv_folder": os.path.join(c.HOME, "iPod-CSV"),
             "library_folder": os.path.join(c.HOME, "Music", "iSpod"),
             "min_free_gb": 5,
+            "quality": "fit",
+            "max_library_gb": 80,
             "auto_sync": True,
             "skip_on_ipod": True,
         }
@@ -41,12 +45,16 @@ class Plugin(BasePlugin):
                                "chooser": "folder"},
             "min_free_gb": {"description": "Pause downloads when free disk space drops below (GB)", "type": "int",
                             "minimum": 1},
+            "quality": {"description": "Quality: fit = everything fits the size limit (AAC), 320 = MP3 320, "
+                                       "flac = lossless", "type": "dropdown", "options": ("fit", "320", "flac")},
+            "max_library_gb": {"description": "Size limit of the music library (GB)", "type": "int", "minimum": 1},
             "auto_sync": {"description": "Copy to the iPod automatically when it is plugged in", "type": "bool"},
             "skip_on_ipod": {"description": "Do not download songs already on the iPod", "type": "bool"},
         }
         self.commands = {
-            "ispod": {"callback": self.ispod_command, "description": "iSpod: status | sync | scan | retry",
-                      "parameters": ["[status|sync|scan|retry]"]},
+            "ispod": {"callback": self.ispod_command,
+                      "description": "iSpod: status | quality fit|320|flac | upgrade | sync | scan | retry",
+                      "parameters": ["[status|quality|upgrade|sync|scan|retry]", "[fit|320|flac]"]},
         }
         self.lib = None
         self.searches = {}          # search token -> {"key", "attempt", "start", "results"}
@@ -60,6 +68,13 @@ class Plugin(BasePlugin):
         self.ipod_index = None
         self.paused_for_space = False
         self.csv_mtimes = {}
+        self.done_times = []        # monotonic times of finished songs, for the time estimate
+        self.last_retry = 0
+        self.library_gb = 0.0
+        self.last_size_check = 0
+        self.paused_for_limit = False
+        self.converting = False
+        self.playlists_dirty = True
 
     # ---- lifecycle -----------------------------------------------------------------
 
@@ -99,7 +114,29 @@ class Plugin(BasePlugin):
     # ---- command -------------------------------------------------------------------
 
     def ispod_command(self, args, **_unused):
-        arg = (args or "status").strip().lower()
+        parts = (args or "status").strip().lower().split()
+        arg = parts[0] if parts else "status"
+        if arg == "quality":
+            if len(parts) < 2 or parts[1] not in c.QUALITIES:
+                self.output(f"quality is {self.settings['quality']}. Options:")
+                for q, text in c.QUALITIES.items():
+                    self.output(f"  /ispod quality {q}  -  {text}")
+                return
+            self.settings["quality"] = parts[1]
+            self.output(f"quality set to {parts[1]}: {c.QUALITIES[parts[1]]}")
+            self.output(self.summary())
+            return
+        if arg == "upgrade":
+            n = 0
+            want = f"{self.settings['quality']}:{self.bitrate()}"
+            for t in self.lib["tracks"].values():
+                if t["status"] == "downloaded" and t.get("encoded", "").split(":")[0] != self.settings["quality"]:
+                    t["status"], t["upgrade_from"] = "pending", t.get("file")
+                    n += 1
+            self.dirty = True
+            self.output(f"{n} songs will be downloaded again as {want.split(':')[0]}; "
+                        "the old file stays until the new one arrives.")
+            return
         if arg == "sync":
             self.start_sync(force=True)
         elif arg == "scan":
@@ -122,7 +159,42 @@ class Plugin(BasePlugin):
         for t in self.lib["tracks"].values():
             counts[t["status"]] = counts.get(t["status"], 0) + 1
         parts = [f"{counts[k]} {name}" for k, name in STATUS_NAMES.items() if counts.get(k)]
-        return f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} unique songs: " + ", ".join(parts)
+        lines = [f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} unique songs: " + ", ".join(parts)]
+        lines.append(f"batch: {len(self.searches)} searches and {counts.get('queued', 0)} downloads running now")
+        q = self.settings["quality"]
+        quality = f"fit (AAC {self.bitrate()} kbps)" if q == "fit" else q
+        lines.append(f"quality {quality}, library {self.library_gb:.1f} of {self.settings['max_library_gb']} GB")
+        lines.append(self.space_advice())
+        left = sum(counts.get(k, 0) for k in ("pending", "searching", "queued"))
+        now = time.monotonic()
+        recent = [x for x in self.done_times if now - x < 1800]
+        if left and len(recent) >= 5:
+            per_min = len(recent) / (min(1800, now - recent[0]) / 60 or 1)
+            minutes = left / per_min
+            lines.append(f"speed {per_min:.1f} songs/min, about {int(minutes // 60)} h {int(minutes % 60)} min left")
+        elif left:
+            lines.append("time left: measuring, ask again in a few minutes")
+        return "\n".join(lines)
+
+    def space_advice(self):
+        """Projected size of the whole collection per quality, and which one fits."""
+        seconds = sum((t.get("duration_ms") or 240000) / 1000 for t in self.lib["tracks"].values()
+                      if t["status"] != "on_ipod")
+        room = self.room_gb()
+        sizes = {"fit": room * 0.97, "320": seconds * 320 / 8 / 1e6, "flac": seconds * 1000 / 8 / 1e6}
+        fits = [q for q in ("flac", "320") if sizes[q] <= room]
+        best = fits[0] if fits else "fit"
+        text = ", ".join(f"{q} ~{sizes[q]:.0f} GB" for q in ("flac", "320"))
+        return (f"all songs: {text}; room {room:.0f} GB -> suggested: /ispod quality {best}"
+                + (f" (AAC {c.fit_bitrate(self.lib, room)} kbps)" if best == "fit" else ""))
+
+    def room_gb(self):
+        """Space the library may use: the size limit, or what the disk really has, whichever is smaller."""
+        free = shutil.disk_usage(self.settings["library_folder"]).free / 1e9
+        return max(1, min(self.settings["max_library_gb"], self.library_gb + free - self.settings["min_free_gb"]))
+
+    def bitrate(self):
+        return c.fit_bitrate(self.lib, self.room_gb())
 
     # ---- CSV files -> library ----------------------------------------------------------
 
@@ -189,7 +261,8 @@ class Plugin(BasePlugin):
             if now - s["start"] >= SEARCH_WAIT:
                 self.finish_search(token)
 
-        if (not self.online() or self.paused_for_space or len(self.searches) >= PARALLEL_SEARCHES
+        if (not self.online() or self.paused_for_space or self.paused_for_limit
+                or len(self.searches) >= PARALLEL_SEARCHES
                 or now - self.last_search < SEARCH_GAP):
             return
         if sum(t["status"] == "queued" for t in self.lib["tracks"].values()) >= MAX_ACTIVE:
@@ -223,13 +296,13 @@ class Plugin(BasePlugin):
             return
         ranked, seen = [], set()
         for user, path, size, attrs, free, queue, speed in s["results"]:
-            score = c.score_result(t, path, size, attrs)
+            score = c.score_result(t, path, size, attrs, self.settings["quality"])
             if score is None or (user, path) in seen:
                 continue
             seen.add((user, path))
-            # exact version first, then the fastest user (free slot, short queue), FLAC over MP3 320
-            dur_ok, album_match, lossless = score
-            rank = (dur_ok, free, album_match, -(min(queue, 50) // 10), lossless, speed)
+            # exact version first, then the preferred format, then the fastest user
+            dur_ok, album_match, preferred = score
+            rank = (dur_ok, preferred, free, album_match, -(min(queue, 50) // 10), speed)
             ranked.append((rank, user, path, size, attrs))
         ranked.sort(key=lambda r: r[0], reverse=True)
 
@@ -246,7 +319,12 @@ class Plugin(BasePlugin):
         if not t.get("candidates"):
             for k in ("candidates", "user", "vpath", "folder", "queued_at"):
                 t.pop(k, None)
+            old = t.pop("upgrade_from", None)
+            if old and os.path.isfile(old):       # upgrade not found: keep the song we already have
+                t.update(status="downloaded", file=old)
+                return
             t["status"] = "notfound"
+            self.done_times.append(time.monotonic())
             self.log("not found: %s - %s", (t["artist"], t["title"]))
             return
         cand = t["candidates"].pop(0)
@@ -271,10 +349,11 @@ class Plugin(BasePlugin):
         self.importing.add(key)
         track = copy.deepcopy(self.lib["tracks"][key])
         library = self.settings["library_folder"]
+        quality, bitrate = self.settings["quality"], self.bitrate()
 
         def work():
             try:
-                result = c.import_download(path, library, track)
+                result = c.import_download(path, library, track, quality, bitrate)
             except Exception as err:  # keep the plugin alive whatever ffmpeg does
                 result = err
             events.invoke_main_thread(self.import_done, key, result)
@@ -288,10 +367,16 @@ class Plugin(BasePlugin):
             self.log("error saving %s - %s: %s", (t["artist"], t["title"], result))
             t["status"] = "pending"
         else:
-            t.update(status="downloaded", file=result[0], cover=result[1])
+            old = t.pop("upgrade_from", None)
+            if old and old != result[0] and os.path.isfile(old):
+                os.remove(old)
+            t.update(status="downloaded", file=result[0], cover=result[1],
+                     encoded=f"{self.settings['quality']}:{self.bitrate()}")
             for k in ("candidates", "user", "vpath", "folder", "queued_at"):
                 t.pop(k, None)
             self.new_since_sync = True
+            self.done_times.append(time.monotonic())
+            self.playlists_dirty = True
         self.dirty = True
 
     def check_downloads(self):
@@ -324,13 +409,95 @@ class Plugin(BasePlugin):
             self.paused_for_space = paused
             self.log("disk almost full (%.1f GB free): paused" if paused
                      else "disk space OK (%.1f GB free): resuming", (free_gb,))
+        self.check_library_size()
         if self.online():
             self.check_downloads()
+            self.auto_retry()
+        self.convert_existing()
+        if self.playlists_dirty:
+            self.playlists_dirty = False
+            c.write_playlists(self.lib, self.settings["library_folder"])
+        self.done_times = [x for x in self.done_times if time.monotonic() - x < 3600]
         self.check_ipod()
         idle = not any(t["status"] in ("pending", "searching", "queued") for t in self.lib["tracks"].values())
         if self.ipod_mount and self.settings["auto_sync"] and self.new_since_sync and idle and not self.importing:
             self.start_sync()
         self.save()
+
+    def check_library_size(self):
+        now = time.monotonic()
+        if now - self.last_size_check < 120:
+            return
+        self.last_size_check = now
+        total = 0
+        for root, _dirs, files in os.walk(self.settings["library_folder"]):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+        self.library_gb = total / 1e9
+        over = self.library_gb >= self.settings["max_library_gb"]
+        if over != self.paused_for_limit:
+            self.paused_for_limit = over
+            self.log("library reached %.1f GB (limit %d GB): paused" if over
+                     else "library %.1f GB, under the %d GB limit: resuming",
+                     (self.library_gb, self.settings["max_library_gb"]))
+
+    def auto_retry(self):
+        """When there is nothing left to search, search again for songs that were not found."""
+        if any(t["status"] in ("pending", "searching") for t in self.lib["tracks"].values()):
+            return
+        if time.monotonic() - self.last_retry < RETRY_EVERY and self.last_retry:
+            return
+        self.last_retry = time.monotonic()
+        n = 0
+        for t in self.lib["tracks"].values():
+            if t["status"] == "notfound" and t.get("retries", 0) < MAX_RETRIES:
+                t["retries"] = t.get("retries", 0) + 1
+                t["status"] = "pending"
+                n += 1
+        if n:
+            self.dirty = True
+            self.log("everything searched: retrying %d songs that were not found", (n,))
+
+    def convert_existing(self):
+        """Re-encode library files that do not match the chosen quality, one at a time in a thread."""
+        if self.converting:
+            return
+        quality, bitrate = self.settings["quality"], self.bitrate()
+        todo = [(k, t["file"]) for k, t in self.lib["tracks"].items()
+                if t["status"] == "downloaded" and t.get("file") and os.path.isfile(t["file"])
+                and t.get("encoded") != f"{quality}:{bitrate}"]
+        if not todo:
+            return
+        self.converting = True
+
+        def work():
+            done = []
+            for key, path in todo[:20]:
+                try:
+                    new = c.encode(path, quality, bitrate)
+                except Exception:  # leave the file as it is
+                    new = path
+                done.append((key, path, new))
+            events.invoke_main_thread(self.convert_done, done, f"{quality}:{bitrate}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def convert_done(self, done, tag):
+        self.converting = False
+        changed = 0
+        for key, old, new in done:
+            t = self.lib["tracks"].get(key)
+            if t and t.get("file") == old:
+                t["file"], t["encoded"] = new, tag
+                changed += new != old
+        if changed:
+            self.log("compressed %d songs to the chosen quality", (changed,))
+            self.playlists_dirty = True
+            self.last_size_check = 0
+        self.dirty = True
 
     def check_ipod(self, autosync=True):
         mount = c.find_ipod()

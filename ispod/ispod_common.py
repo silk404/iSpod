@@ -121,8 +121,27 @@ def search_queries(track):
     return queries
 
 
-def score_result(track, path, size, attrs):
-    """Quality/relevance score of a Soulseek result for this track, or None if it is not the exact song."""
+QUALITIES = {
+    "fit": "MP3 320 preferred, stored as AAC sized so the whole collection fits the size limit",
+    "320": "MP3 320 preferred, stored as MP3 320",
+    "flac": "FLAC preferred, stored as downloaded",
+}
+FIT_STEPS = (128, 160, 192, 224, 256)
+
+
+def fit_bitrate(lib, max_gb):
+    """Highest AAC bitrate at which every song not on the iPod fits in max_gb."""
+    seconds = sum((t.get("duration_ms") or 240000) / 1000 for t in lib["tracks"].values()
+                  if t["status"] != "on_ipod")
+    if not seconds:
+        return FIT_STEPS[-1]
+    limit = max_gb * 1e9 * 8 / seconds / 1000 * 0.97
+    return max([b for b in FIT_STEPS if b <= limit] or [FIT_STEPS[0]])
+
+
+def score_result(track, path, size, attrs, quality="fit"):
+    """Relevance score of a Soulseek result for this track, or None if it is not the exact song.
+    Returns (duration matches, album matches, preferred format)."""
     path = path.replace("/", "\\")
     fname = path.rsplit("\\", 1)[-1]
     ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
@@ -164,7 +183,8 @@ def score_result(track, path, size, attrs):
 
     album_words = [w for w in norm(track.get("album")).split() if w not in STOP_WORDS]
     album_match = bool(album_words) and all(w in pwords for w in album_words)
-    return (dur_ok, album_match, lossless)
+    preferred = lossless if quality == "flac" else 1 - lossless
+    return (dur_ok, album_match, preferred)
 
 
 # ---- library -----------------------------------------------------------------
@@ -206,7 +226,7 @@ def probe(path):
         tags.setdefault(k.lower(), v)
     has_cover = any(s.get("codec_type") == "video" for s in info.get("streams", []))
     return {"tags": tags, "duration": float(fmt.get("duration") or 0),
-            "bitrate": int(int(fmt.get("bit_rate") or 0) / 1000),
+            "bitrate": int(int(audio.get("bit_rate") or fmt.get("bit_rate") or 0) / 1000),
             "samplerate": int(audio.get("sample_rate") or 44100), "has_cover": has_cover}
 
 
@@ -234,9 +254,85 @@ def fetch_cover(artist, album, dest):
         return False
 
 
-def import_download(src, library_dir, track):
-    """Move a finished download into Artist/Album/, fix its tags from the CSV and embed the cover.
-    Returns (file, cover)."""
+def needs_encoding(path, quality, bitrate):
+    ext = path.rsplit(".", 1)[-1].lower()
+    if quality == "flac":
+        return False
+    if quality == "320":
+        return ext != "mp3"
+    if ext not in ("m4a", "mp3", "aac"):
+        return True
+    return probe(path)["bitrate"] > bitrate + 40      # fit: bigger than the target size
+
+
+def encode(path, quality, bitrate):
+    """Re-encode a library file for the chosen quality, keeping tags and cover. Returns the new path."""
+    if not needs_encoding(path, quality, bitrate):
+        return path
+    base = path.rsplit(".", 1)[0]
+    if quality == "320":
+        dest, codec = base + ".mp3", ["-c:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3"]
+    else:
+        dest, codec = base + ".m4a", ["-c:a", "aac", "-b:a", f"{bitrate}k"]
+    tmp = dest + ".part" + dest[-4:]
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", path, "-map", "0:a:0", "-map", "0:v:0?", "-map_metadata", "0",
+           *codec, "-c:v", "copy", "-disposition:v", "attached_pic", tmp]
+    if subprocess.run(cmd).returncode != 0:
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", path, "-map", "0:a:0", "-map_metadata", "0", *codec, tmp]
+        if subprocess.run(cmd).returncode != 0:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            return path
+    os.replace(tmp, dest)
+    if dest != path:
+        os.remove(path)
+    return dest
+
+
+def write_playlists(lib, library_dir):
+    """For every CSV: a folder <library>/Playlists/<name>/ with its songs in CSV order (hard links, so a
+    song in several playlists takes its space once) and a <name>.m3u8 playlist file."""
+    folder = os.path.join(library_dir, "Playlists")
+    os.makedirs(folder, exist_ok=True)
+    for name, pl in lib["playlists"].items():
+        pdir = os.path.join(folder, safe_name(name))
+        want = {}
+        lines = ["#EXTM3U", f"#PLAYLIST:{name}"]
+        for pos, key in enumerate(pl["keys"], 1):
+            t = lib["tracks"].get(key)
+            if t and t.get("file") and os.path.isfile(t["file"]):
+                ext = t["file"].rsplit(".", 1)[-1]
+                want[safe_name(f"{pos:03d} {t['artist'].replace(';', ', ')} - {t['title']}") + "." + ext] = t["file"]
+                lines.append(f"#EXTINF:{int((t.get('duration_ms') or 0) / 1000)},{t['artist']} - {t['title']}")
+                lines.append(os.path.relpath(t["file"], folder))
+        if want or os.path.isdir(pdir):
+            os.makedirs(pdir, exist_ok=True)
+            for fn in os.listdir(pdir):
+                p = os.path.join(pdir, fn)
+                if fn not in want or not os.path.samefile(p, want[fn]):
+                    os.remove(p)
+            for fn, src in want.items():
+                p = os.path.join(pdir, fn)
+                if not os.path.exists(p):
+                    try:
+                        os.link(src, p)
+                    except OSError:
+                        os.symlink(src, p)
+        path = os.path.join(folder, safe_name(name) + ".m3u8")
+        text = "\n".join(lines) + "\n"
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read() == text:
+                    continue
+        except OSError:
+            pass
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+
+def import_download(src, library_dir, track, quality="flac", bitrate=192):
+    """Move a finished download into Artist/Album/, fix its tags from the CSV, embed the cover and
+    encode it for the chosen quality. Returns (file, cover)."""
     folder = album_folder(library_dir, track)
     os.makedirs(folder, exist_ok=True)
     info = probe(src)
@@ -276,7 +372,7 @@ def import_download(src, library_dir, track):
         if os.path.exists(tmp):
             os.remove(tmp)
         shutil.move(src, dest)
-    return dest, (cover if have_cover else "")
+    return encode(dest, quality, bitrate), (cover if have_cover else "")
 
 
 # ---- iPod ------------------------------------------------------------------------

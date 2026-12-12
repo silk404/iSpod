@@ -39,7 +39,7 @@ gcc -O2 -Wall -o "$OPT/ipodtool" "$HERE/ipodtool.c" \
   -lgpod -l:libglib-2.0.so.0 -l:libgobject-2.0.so.0
 
 echo "==> Nicotine+ plugin"
-mkdir -p "$PLUGINS/ispod" "$HOME/iPod-CSV" "$HOME/Music/iSpod"
+mkdir -p "$PLUGINS/ispod"
 install -m 644 "$HERE/ispod/"* "$PLUGINS/ispod/"
 
 echo "==> start Nicotine+ automatically on login"
@@ -52,27 +52,38 @@ Exec=$(command -v nicotine || echo "$HOME/.local/bin/nicotine")
 X-GNOME-Autostart-enabled=true
 EOF
 
+echo
+echo "==> setup"
+FREE_GB=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc 0-9)
+echo "Free space in your home folder: ${FREE_GB} GB"
+LIB="$HOME/Music/iSpod"; CSV="$HOME/iPod-CSV"; QUALITY="fit"; LIMIT=80; AUTOSYNC=True
+if [ -t 0 ]; then
+  read -rp "Folder with your playlist CSV files [$CSV]: " a; CSV=${a:-$CSV}
+  read -rp "Music library folder (an external drive is fine) [$LIB]: " a; LIB=${a:-$LIB}
+  echo "Quality:"
+  echo "  fit  - every song fits your size limit (AAC; ~192 kbps for 16,000 songs in 80 GB)  [recommended]"
+  echo "  320  - MP3 320 kbps (~10 MB per song)"
+  echo "  flac - lossless FLAC/ALAC (~30-40 MB per song)"
+  read -rp "Quality [fit]: " a; QUALITY=${a:-fit}
+  read -rp "Maximum library size in GB (your iPod size, e.g. 80) [$LIMIT]: " a; LIMIT=${a:-$LIMIT}
+  read -rp "Copy to the iPod automatically when it is plugged in? [Y/n]: " a
+  case "$a" in [nN]*) AUTOSYNC=False ;; esac
+fi
+mkdir -p "$CSV" "$LIB"
+case "$QUALITY" in fit|320|flac) ;; *) QUALITY=fit ;; esac
+
 CFG="$HOME/.config/nicotine/config"
 if pgrep -f 'bin/nicotine' >/dev/null; then
   echo
   echo "Nicotine+ is running: enable the plugin by typing in any chat:  /plugin toggle ispod"
-  echo "(or Preferences -> Plugins -> iSpod)."
+  echo "(or Preferences -> Plugins -> iSpod), then:  /ispod quality $QUALITY"
+  echo "Folders and size limit: Preferences -> Plugins -> iSpod."
 elif [ -f "$CFG" ]; then
-  python3 - "$CFG" <<'EOF'
-import ast, re, sys
-p = sys.argv[1]; s = open(p, encoding="utf-8").read()
-m = re.search(r"^(enabled = )(\[.*\])$", s, re.M)
-if m:
-    lst = ast.literal_eval(m.group(2))
-    if "ispod" not in lst:
-        lst.append("ispod")
-        s = s[:m.start()] + m.group(1) + repr(lst) + s[m.end():]
-        open(p, "w", encoding="utf-8").write(s)
-EOF
-  echo "Plugin enabled."
+  python3 "$HERE/configure.py" "$CFG" "$CSV" "$LIB" "$QUALITY" "$LIMIT" "$AUTOSYNC"
+  echo "Plugin enabled and configured."
 else
   echo "Open Nicotine+ once, set up your Soulseek account and enable the plugin in Preferences -> Plugins."
 fi
 
 echo
-echo "Done. Put your CSV files in ~/iPod-CSV and plug in the iPod."
+echo "Done. Put your CSV files in $CSV and plug in the iPod. Type /ispod status in Nicotine+ to see progress."
