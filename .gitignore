@@ -1,0 +1,4 @@
+ipodtool
+__pycache__/
+*.pyc
+*.deb

@@ -1,0 +1,4 @@
+Version = "2026-12-12r00"
+Authors = ["local"]
+Name = "CSV to iPod"
+Description = "Reads a playlist CSV, skips songs already on the iPod or already downloaded, searches Soulseek for FLAC (or the best quality available), downloads them and adds them to the iPod as a playlist.\n\nDrop a CSV into ~/iPod-CSV or type /ipod <path to csv>. /ipodstatus shows progress."
