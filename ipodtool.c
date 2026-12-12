@@ -17,6 +17,7 @@
  *       prints "added \t key \t dbid" per copied track, then writes the database once.
  *
  * IPOD_FWGUID (0x + USB serial) is needed to sign the database of an iPod Classic.
+ * IPOD_MODEL (e.g. xB029) tells libgpod the model when SysInfo is empty, so album art is written.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +36,9 @@ static Itdb_iTunesDB *open_db(const char *mp)
     const char *guid = getenv("IPOD_FWGUID");
     if (guid && *guid && !itdb_device_get_sysinfo(db->device, "FirewireGuid"))
         itdb_device_set_sysinfo(db->device, "FirewireGuid", guid);
+    const char *model = getenv("IPOD_MODEL");   /* lets libgpod write album art */
+    if (model && *model && !itdb_device_get_sysinfo(db->device, "ModelNumStr"))
+        itdb_device_set_sysinfo(db->device, "ModelNumStr", model);
     return db;
 }
 

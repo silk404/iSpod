@@ -45,7 +45,8 @@ def ipod_file(path, log):
 
 def sync(lib, mount, log=print):
     """Sync playlists to the iPod. Returns ({track key: dbid} copied, {csv name: iPod playlist name})."""
-    guid = c.firewire_guid(mount)
+    env = c.ipod_env(mount)
+    os.makedirs(os.path.join(mount, "iPod_Control", "Artwork"), exist_ok=True)
     on_ipod = c.ipod_tracks(mount)
     index = c.IpodIndex(on_ipod)
     budget = shutil.disk_usage(mount).free - FREE_MARGIN
@@ -101,7 +102,7 @@ def sync(lib, mount, log=print):
                  os.path.join(c.BACKUP_DIR, "iTunesDB-" + datetime.now().strftime("%Y%m%d-%H%M%S")))
     log(f"Pasando {len(commands)} canciones nuevas y {len(playlists)} playlists al iPod…")
     proc = subprocess.run([c.IPODTOOL, "sync", mount], input="\n".join(commands + playlists) + "\n",
-                          capture_output=True, text=True, env=dict(os.environ, IPOD_FWGUID=guid))
+                          capture_output=True, text=True, env=env)
     for path in temp:
         try:
             os.remove(path)

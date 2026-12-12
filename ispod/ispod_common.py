@@ -291,20 +291,31 @@ def find_ipod():
     return None
 
 
-def firewire_guid(mount):
-    """iPod Classic signs its database with the FireWire GUID, which is its USB serial number."""
+# USB product id -> a model number libgpod knows (only used when SysInfo has none)
+USB_MODELS = {"1261": "xB029", "1260": "xA978", "1262": "xA978", "1263": "xA978", "1209": "xA003"}
+
+
+def usb_props(mount):
     try:
         dev = subprocess.run(["findmnt", "-no", "SOURCE", mount], capture_output=True, text=True).stdout.strip()
-        props = subprocess.run(["udevadm", "info", "-q", "property", "-n", dev],
-                               capture_output=True, text=True).stdout
+        out = subprocess.run(["udevadm", "info", "-q", "property", "-n", dev],
+                             capture_output=True, text=True).stdout
     except OSError:
-        return ""
-    for line in props.splitlines():
-        if line.startswith("ID_SERIAL_SHORT="):
-            serial = line.split("=", 1)[1].strip()
-            if len(serial) == 16:
-                return "0x" + serial
-    return ""
+        return {}
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def ipod_env(mount):
+    """iPod Classic signs its database with the FireWire GUID, which is its USB serial number."""
+    props = usb_props(mount)
+    serial = props.get("ID_SERIAL_SHORT", "").strip()
+    env = dict(os.environ)
+    if len(serial) == 16:
+        env["IPOD_FWGUID"] = "0x" + serial
+    model = USB_MODELS.get(props.get("ID_MODEL_ID", "").lower())
+    if model:
+        env["IPOD_MODEL"] = model
+    return env
 
 
 def ipod_tracks(mount):
