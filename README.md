@@ -134,6 +134,16 @@ The installer:
 | `/ispod retry` | Search again for songs that were not found |
 | `/ispod scan` | Re-read the CSV folder now |
 
+### From the terminal
+
+These run in a normal terminal (the `/ispod ...` commands only work inside Nicotine+):
+
+```bash
+ispod          # progress
+ispod open     # open the music folder
+ispod sync     # copy to the iPod (close Nicotine+ first)
+```
+
 ### Settings
 
 Nicotine+ → Preferences → Plugins → iSpod:
@@ -172,6 +182,7 @@ python3 ~/.local/share/nicotine/plugins/ispod/ipodsync.py
 |---|---|
 | `ispod/__init__.py` | Nicotine+ plugin: CSV folder, searches, downloads, auto-sync |
 | `ispod/ispod_common.py` | CSV reading, exact-match scoring, library import, cover art, iPod detection |
+| `ispod/cli.py` | `ispod` terminal command: status, open, sync |
 | `ispod/youtube.py` | spotDL batches (YouTube Music source, 80 songs per batch, 16 threads) |
 | `ispod/ipodsync.py` | Builds the iPod playlists and copies new songs (module and command line) |
 | `configure.py` | Writes the setup answers into the Nicotine+ config |
