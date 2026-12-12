@@ -10,6 +10,8 @@ iSpod is a plugin for [Nicotine+](https://github.com/nicotine-plus/nicotine-plus
 flowchart LR
     A[Playlist CSVs<br/>~/iPod-CSV] -->|read every 15 s| B[Library index<br/>one entry per song,<br/>duplicates merged]
     I[(iPod)] -->|songs already there| B
+    B -->|least popular + not found,<br/>40 at a time| Y[spotDL<br/>YouTube Music]
+    Y --> G
     B -->|most popular first,<br/>12 searches at a time| C[Soulseek search<br/>via Nicotine+]
     C --> D{Exact match?<br/>artist + title + length ±3 s<br/>MP3 320 or FLAC}
     D -->|no| E[Not found<br/>retried automatically]
@@ -62,6 +64,7 @@ flowchart TB
 
 **Finding the right song, fast**
 - **Batch**: 16 searches and up to 200 downloads at the same time. Every result is still checked for the **exact version**: same artist, all words of the title, and the same length as in the CSV (within 3 seconds). Live versions, remixes, instrumentals, karaoke, edits and so on are rejected unless the CSV title asks for them.
+- **Two sources at the same time**: Soulseek (best quality, most popular songs first) and [spotDL](https://github.com/spotDL/spotify-downloader) (YouTube Music, ~128-160 kbps AAC, matched by the Spotify link and ISRC) for the least popular songs and the ones Soulseek does not have. Turn spotDL off in the settings to use Soulseek only.
 - **Most popular songs first** (Spotify popularity from the CSV), so the songs most likely to be shared come first and rare ones last.
 - If a download fails, the user goes offline or the queue takes longer than 5 minutes, the next best result is tried.
 - **Automatic retry**: when everything has been searched, songs that were not found are searched again every 30 minutes (up to 3 times), with a log line each time.
@@ -169,6 +172,7 @@ python3 ~/.local/share/nicotine/plugins/ispod/ipodsync.py
 |---|---|
 | `ispod/__init__.py` | Nicotine+ plugin: CSV folder, searches, downloads, auto-sync |
 | `ispod/ispod_common.py` | CSV reading, exact-match scoring, library import, cover art, iPod detection |
+| `ispod/youtube.py` | spotDL batches (YouTube Music source) |
 | `ispod/ipodsync.py` | Builds the iPod playlists and copies new songs (module and command line) |
 | `configure.py` | Writes the setup answers into the Nicotine+ config |
 | `ipodtool.c` | libgpod helper: list iPod tracks, add tracks and playlists in one database write |

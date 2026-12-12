@@ -20,6 +20,9 @@ need udevadm  "sudo apt install udev"
 echo "==> Nicotine+"
 command -v nicotine >/dev/null 2>&1 || pipx install --system-site-packages nicotine-plus
 
+echo "==> spotDL (YouTube Music, second download source)"
+command -v spotdl >/dev/null 2>&1 || pipx install spotdl
+
 echo "==> libgpod (no root, in $GPOD)"
 mkdir -p "$GPOD/debs" "$GPOD/root"
 cd "$GPOD/debs"

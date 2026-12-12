@@ -12,6 +12,7 @@ from pynicotine.slskmessages import UserStatus
 
 import ispod_common as c
 import ipodsync
+import youtube
 
 PARALLEL_SEARCHES = 16      # searches running at the same time (batch)
 SEARCH_WAIT = 8             # seconds collecting results of one search
@@ -23,6 +24,7 @@ ACTIVE = {"Queued", "Getting status", "Transferring"}
 RETRY_EVERY = 30 * 60       # when everything was searched, retry "not found" songs this often
 MAX_RETRIES = 3
 STATUS_NAMES = {"pending": "to search", "searching": "searching", "queued": "downloading",
+                "youtube": "downloading from YouTube Music",
                 "downloaded": "in the library", "on_ipod": "already on the iPod", "notfound": "not found"}
 
 
@@ -38,6 +40,7 @@ class Plugin(BasePlugin):
             "max_library_gb": 80,
             "auto_sync": True,
             "skip_on_ipod": True,
+            "youtube": True,
         }
         self.metasettings = {
             "csv_folder": {"description": "Folder with the playlist CSV files", "type": "file", "chooser": "folder"},
@@ -50,6 +53,8 @@ class Plugin(BasePlugin):
             "max_library_gb": {"description": "Size limit of the music library (GB)", "type": "int", "minimum": 1},
             "auto_sync": {"description": "Copy to the iPod automatically when it is plugged in", "type": "bool"},
             "skip_on_ipod": {"description": "Do not download songs already on the iPod", "type": "bool"},
+            "youtube": {"description": "Also download with spotDL (YouTube Music) at the same time: least popular "
+                                       "songs and songs not found on Soulseek", "type": "bool"},
         }
         self.commands = {
             "ispod": {"callback": self.ispod_command,
@@ -75,6 +80,7 @@ class Plugin(BasePlugin):
         self.paused_for_limit = False
         self.converting = False
         self.playlists_dirty = True
+        self.yt_busy = False
 
     # ---- lifecycle -----------------------------------------------------------------
 
@@ -85,6 +91,11 @@ class Plugin(BasePlugin):
         for t in self.lib["tracks"].values():
             if t["status"] == "searching":
                 t["status"] = "pending"
+            elif t["status"] == "youtube":
+                t["status"] = t.pop("yt_from", "pending")
+        if any("uri" not in t for t in self.lib["tracks"].values()):
+            for pl in self.lib["playlists"].values():   # re-read the CSVs once to learn the Spotify links
+                pl["mtime"] = 0
         events.connect("file-search-response", self.on_search_response)
         self.timers = [events.schedule(delay=1, callback=self.tick_search, repeat=True),
                        events.schedule(delay=15, callback=self.tick_slow, repeat=True)]
@@ -194,12 +205,13 @@ class Plugin(BasePlugin):
             counts[t["status"]] = counts.get(t["status"], 0) + 1
         parts = [f"{counts[k]} {name}" for k, name in STATUS_NAMES.items() if counts.get(k)]
         lines = [f"{len(self.lib['playlists'])} playlists, {len(self.lib['tracks'])} unique songs: " + ", ".join(parts)]
-        lines.append(f"batch: {len(self.searches)} searches and {counts.get('queued', 0)} downloads running now")
+        lines.append(f"batch: {len(self.searches)} Soulseek searches, {counts.get('queued', 0)} Soulseek downloads, "
+                     f"{counts.get('youtube', 0)} YouTube Music downloads running now")
         q = self.settings["quality"]
         quality = f"fit (AAC {self.bitrate()} kbps)" if q == "fit" else (q or "NOT CHOSEN (/ispod quality)")
         lines.append(f"quality {quality}, library {self.library_gb:.1f} of {self.settings['max_library_gb']} GB")
         lines.append(self.space_advice())
-        left = sum(counts.get(k, 0) for k in ("pending", "searching", "queued"))
+        left = sum(counts.get(k, 0) for k in ("pending", "searching", "queued", "youtube"))
         now = time.monotonic()
         recent = [x for x in self.done_times if now - x < 1800]
         if left and len(recent) >= 5:
@@ -261,6 +273,8 @@ class Plugin(BasePlugin):
                     self.lib["tracks"][key] = dict(row, status="pending")
                 else:
                     track["popularity"] = max(track.get("popularity", 0), row["popularity"])
+                    if row.get("uri"):
+                        track["uri"] = row["uri"]
                 if key not in keys:
                     keys.append(key)
             self.lib["playlists"][name] = {"csv": path, "mtime": mtime, "keys": keys}
@@ -453,15 +467,57 @@ class Plugin(BasePlugin):
             self.check_downloads()
             self.auto_retry()
         self.convert_existing()
+        self.youtube_batch()
         if self.playlists_dirty:
             self.playlists_dirty = False
             c.write_playlists(self.lib, self.settings["library_folder"])
         self.done_times = [x for x in self.done_times if time.monotonic() - x < 3600]
         self.check_ipod()
-        idle = not any(t["status"] in ("pending", "searching", "queued") for t in self.lib["tracks"].values())
+        idle = not any(t["status"] in ("pending", "searching", "queued", "youtube")
+                       for t in self.lib["tracks"].values())
         if self.ipod_mount and self.settings["auto_sync"] and self.new_since_sync and idle and not self.importing:
             self.start_sync()
         self.save()
+
+    def youtube_batch(self):
+        """spotDL batch in a thread: songs not found on Soulseek first, then the least popular ones."""
+        if (self.yt_busy or not self.settings.get("youtube") or self.settings["quality"] not in c.QUALITIES
+                or self.paused_for_space or self.paused_for_limit or not youtube.spotdl_path()):
+            return
+        tracks = self.lib["tracks"]
+        lost = [k for k, t in tracks.items() if t["status"] == "notfound" and t.get("uri") and not t.get("yt_tried")]
+        rare = sorted((t.get("popularity", 0), k) for k, t in tracks.items()
+                      if t["status"] == "pending" and t.get("uri") and not t.get("yt_tried"))
+        keys = (lost + [k for _p, k in rare])[:youtube.BATCH]
+        if not keys:
+            return
+        for k in keys:
+            tracks[k]["yt_from"] = tracks[k]["status"]
+            tracks[k]["status"] = "youtube"
+        self.yt_busy = True
+        self.dirty = True
+        urls = {tracks[k]["uri"]: k for k in keys}
+
+        def work():
+            found = youtube.download_batch(list(urls))
+            events.invoke_main_thread(self.youtube_done, urls, found)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def youtube_done(self, urls, found):
+        self.yt_busy = False
+        for url, key in urls.items():
+            t = self.lib["tracks"][key]
+            t["yt_tried"] = True
+            previous = t.pop("yt_from", "pending")
+            if url in found:
+                t["status"] = "queued"          # importing
+                t["source"] = "youtube"
+                self.import_file(key, found[url])
+            else:
+                t["status"] = previous
+        self.log("YouTube Music: %d of %d songs downloaded", (len(found), len(urls)))
+        self.dirty = True
 
     def check_library_size(self):
         now = time.monotonic()

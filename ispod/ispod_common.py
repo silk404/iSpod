@@ -33,6 +33,7 @@ CSV_COLUMNS = {
     "date": ["release date", "album release date", "year", "date", "año"],
     "isrc": ["isrc"],
     "popularity": ["popularity"],
+    "uri": ["track uri", "spotify uri", "uri", "spotify url", "track url"],
 }
 
 
@@ -105,8 +106,14 @@ def read_csv(path):
         pop = get(row, "popularity")
         out.append({"artist": artist, "title": title, "album": get(row, "album"), "duration_ms": dur,
                     "year": int(year.group()) if year else 0, "isrc": get(row, "isrc"),
-                    "popularity": int(pop) if pop.isdigit() else 0})
+                    "popularity": int(pop) if pop.isdigit() else 0, "uri": spotify_url(get(row, "uri"))})
     return out
+
+
+def spotify_url(value):
+    """spotify:track:ID or an open.spotify.com link -> https://open.spotify.com/track/ID ('' if none)."""
+    m = re.search(r"track[:/]([A-Za-z0-9]{22})", value or "")
+    return f"https://open.spotify.com/track/{m.group(1)}" if m else ""
 
 
 # ---- matching ----------------------------------------------------------------
